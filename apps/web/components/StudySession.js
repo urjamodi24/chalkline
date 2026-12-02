@@ -1,12 +1,14 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, PartyPopper, RotateCcw } from 'lucide-react';
 import { dueQueue, newCardState, previewLabel, review } from '@chalkline/shared';
 import { useDeck } from '@/lib/useDeck';
 import { useProgress } from '@/lib/progress';
 import { useNow } from '@/lib/useNow';
+import { useActivity } from '@/lib/activity';
+import JournalForm from './JournalForm';
 import PrivateNotice from './PrivateNotice';
 
 const BUTTONS = [
@@ -57,6 +59,9 @@ export default function StudySession({ deckId }) {
   const [revealed, setRevealed] = useState(false);
   const [reviewed, setReviewed] = useState(0);
   const now = useNow();
+  const { record } = useActivity();
+  // When the student last did something, to count study time (idle gaps are capped).
+  const lastActionRef = useRef(null);
 
   // Build the session's queue once the deck and progress have loaded.
   // (Setting state while rendering is React's pattern for deriving it from new data.)
@@ -70,7 +75,11 @@ export default function StudySession({ deckId }) {
   const grade = useCallback(
     (g) => {
       if (!card || !revealed) return;
-      const next = review(state, g, Date.now());
+      const at = Date.now();
+      const next = review(state, g, at);
+      const since = lastActionRef.current ? (at - lastActionRef.current) / 1000 : 10;
+      lastActionRef.current = at;
+      record(1, Math.min(120, since));
       setProgress({ ...progress, [card.id]: next });
       const rest = queue.slice(1);
       if (g === 'again') rest.splice(Math.min(AGAIN_GAP, rest.length), 0, card.id);
@@ -78,7 +87,7 @@ export default function StudySession({ deckId }) {
       setRevealed(false);
       setReviewed((n) => n + 1);
     },
-    [card, revealed, state, progress, setProgress, queue],
+    [card, revealed, state, progress, setProgress, queue, record],
   );
 
   // Space or Enter reveals; 1 to 4 grade.
@@ -150,6 +159,11 @@ export default function StudySession({ deckId }) {
           >
             <RotateCcw size={16} /> Check again
           </button>
+          {reviewed > 0 && (
+            <div className="mt-8">
+              <JournalForm roomId={deckId} />
+            </div>
+          )}
         </div>
       ) : (
         <>

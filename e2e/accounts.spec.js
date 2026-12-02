@@ -110,4 +110,63 @@ test.describe('accounts', () => {
     await owner.goto(url);
     await expect(owner.getByTestId('board-canvas')).toHaveAttribute('data-mark-count', '1');
   });
+
+  /** A database client acting as the signed-in person, so row level security applies. */
+  function asUser(session) {
+    return createClient(env.SUPABASE_URL, env.SUPABASE_PUBLISHABLE_KEY, {
+      auth: { persistSession: false },
+      global: { headers: { Authorization: `Bearer ${session.access_token}` } },
+    });
+  }
+
+  test('a journal entry stays hidden from the tutor until the student shares it', async () => {
+    const tutor = asUser(await makeUser('tutor'));
+    const student = asUser(await makeUser('student'));
+    const deckId = `jr${Date.now().toString(36)}`;
+
+    const deck = await tutor.from('rooms').insert({ id: deckId, kind: 'deck' });
+    expect(deck.error).toBeNull();
+
+    const entry = (shared, learned) =>
+      student
+        .from('journal_entries')
+        .insert({ room_id: deckId, learned, confidence: 3, shared })
+        .select('id')
+        .single();
+    const privateEntry = await entry(false, 'private thoughts');
+    expect(privateEntry.error).toBeNull();
+    expect((await entry(true, 'shared thoughts')).error).toBeNull();
+
+    // The tutor sees only the shared entry.
+    let seen = await tutor.from('journal_entries').select('learned');
+    expect(seen.error).toBeNull();
+    expect(seen.data.map((e) => e.learned)).toEqual(['shared thoughts']);
+
+    // Once the student shares the private one, the tutor sees it too.
+    const update = await student
+      .from('journal_entries')
+      .update({ shared: true })
+      .eq('id', privateEntry.data.id);
+    expect(update.error).toBeNull();
+    seen = await tutor.from('journal_entries').select('learned');
+    expect(seen.data.map((e) => e.learned).sort()).toEqual(['private thoughts', 'shared thoughts']);
+
+    // The tutor cannot change the student's entries.
+    const edit = await tutor
+      .from('journal_entries')
+      .update({ learned: 'changed by tutor' })
+      .eq('id', privateEntry.data.id)
+      .select('id');
+    expect(edit.data).toEqual([]);
+
+    // And a homework result on the tutor's quiz is visible to the tutor.
+    const quizId = `qz${Date.now().toString(36)}`;
+    expect((await tutor.from('rooms').insert({ id: quizId, kind: 'quiz' })).error).toBeNull();
+    const result = await student
+      .from('quiz_results')
+      .insert({ quiz_id: quizId, quiz_title: 'Test', score: 3, total: 5, mode: 'homework' });
+    expect(result.error).toBeNull();
+    const results = await tutor.from('quiz_results').select('score').eq('quiz_id', quizId);
+    expect(results.data.map((r) => Number(r.score))).toEqual([3]);
+  });
 });

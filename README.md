@@ -50,6 +50,26 @@ Again, Hard, Good or Easy, scheduled with the SM-2 algorithm
 | ---------------------------------------- | ---------------------------------- |
 | ![A deck of German nouns](docs/deck.png) | ![Studying a card](docs/study.png) |
 
+### Quizzes and games
+
+- **Quiz builder:** multiple choice, true or false, fill the gap and match pairs, auto-graded with
+  options to ignore capital letters and accents ([`quiz.js`](packages/shared/src/quiz.js)).
+- **Live quizzes:** the tutor shows one question at a time and sees each student's answer arrive,
+  over Supabase Realtime (presence for who joined, broadcast for questions and answers).
+- **Homework:** send a link with a due date. Answers are graded on submit, late work is marked, and
+  the tutor sees each student's score.
+- **Four games from any deck:** match the pairs, fill the gap, spelling scramble, and a 60-second
+  speed round.
+
+### Streaks, goals and journal
+
+- **Daily goal** in cards or minutes, a **streak** counted in your own time zone (studying at 23:50
+  and 00:10 counts as two days), and a chart of the last seven days
+  ([`streaks.js`](packages/shared/src/streaks.js)).
+- **Study journal** after each session: what you learned, what was hard, what's next and how
+  confident you feel. Entries are private; share one and only the deck's owner (your tutor) can read
+  it, which row level security enforces.
+
 ### Accounts and privacy
 
 Sign in with an email link (Supabase Auth). Your boards and decks are listed under **My boards**
@@ -135,5 +155,4 @@ on Linux and are unaffected.
 
 ## Roadmap
 
-Next: quizzes and games, a study journal with streaks, an AI flashcard generator traced in
-Langfuse, and an Expo mobile app.
+Next: an AI flashcard generator traced in Langfuse, and an Expo mobile app.

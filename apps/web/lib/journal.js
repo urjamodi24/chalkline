@@ -1,0 +1,118 @@
+'use client';
+
+import { supabase } from './supabase';
+
+/**
+ * Study journal entries. Private by default. A signed-in student can share an entry,
+ * and then the owner of the deck, board or quiz it is about (the tutor) can read it;
+ * row level security enforces that. Guests keep entries in this browser only.
+ */
+
+const LOCAL = 'chalkline:journal';
+
+function readLocal() {
+  try {
+    return JSON.parse(localStorage.getItem(LOCAL) || '[]');
+  } catch {
+    return [];
+  }
+}
+
+const fromRow = (r) => ({
+  id: r.id,
+  roomId: r.room_id,
+  learned: r.learned,
+  hard: r.hard,
+  next: r.next_steps,
+  confidence: r.confidence,
+  shared: r.shared,
+  createdAt: Date.parse(r.created_at),
+  userId: r.user_id,
+});
+
+/**
+ * @param {{ roomId: string | null, learned: string, hard: string, next: string, confidence: number, shared: boolean }} entry
+ * @param {string | null} userId
+ */
+export async function addEntry(entry, userId) {
+  if (userId && supabase) {
+    const { error } = await supabase.from('journal_entries').insert({
+      room_id: entry.roomId,
+      learned: entry.learned,
+      hard: entry.hard,
+      next_steps: entry.next,
+      confidence: entry.confidence,
+      shared: entry.shared,
+    });
+    return error?.message ?? null;
+  }
+  const list = readLocal();
+  list.unshift({ ...entry, shared: false, id: crypto.randomUUID(), createdAt: Date.now() });
+  localStorage.setItem(LOCAL, JSON.stringify(list.slice(0, 200)));
+  return null;
+}
+
+/** Your own entries, newest first. */
+export async function listMyEntries(userId) {
+  if (userId && supabase) {
+    const { data, error } = await supabase
+      .from('journal_entries')
+      .select('*')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false })
+      .limit(50);
+    if (!error) return data.map(fromRow);
+  }
+  return readLocal();
+}
+
+/** Entries students shared with you about your decks, boards or quizzes. */
+export async function listSharedWithMe(userId) {
+  if (!userId || !supabase) return [];
+  const { data, error } = await supabase
+    .from('journal_entries')
+    .select('*')
+    .neq('user_id', userId)
+    .order('created_at', { ascending: false })
+    .limit(50);
+  if (error) return [];
+  const entries = data.map(fromRow);
+  const names = await namesFor(entries.map((e) => e.userId));
+  return entries.map((e) => ({ ...e, author: names[e.userId] || 'A student' }));
+}
+
+export async function setShared(id, shared) {
+  const { error } = await supabase.from('journal_entries').update({ shared }).eq('id', id);
+  return error?.message ?? null;
+}
+
+/** Display names for user ids (profiles are readable by signed-in people). */
+export async function namesFor(ids) {
+  const unique = [...new Set(ids)].filter(Boolean);
+  if (!unique.length || !supabase) return {};
+  const { data } = await supabase.from('profiles').select('id, display_name').in('id', unique);
+  return Object.fromEntries((data || []).map((p) => [p.id, p.display_name]));
+}
+
+/** Homework and live results from students on quizzes you own. */
+export async function listStudentResults(userId) {
+  if (!userId || !supabase) return [];
+  const { data, error } = await supabase
+    .from('quiz_results')
+    .select('quiz_id, quiz_title, score, total, mode, due_at, submitted_at, user_id')
+    .neq('user_id', userId)
+    .order('submitted_at', { ascending: false })
+    .limit(50);
+  if (error) return [];
+  const names = await namesFor(data.map((r) => r.user_id));
+  return data.map((r) => ({
+    quizId: r.quiz_id,
+    title: r.quiz_title,
+    score: Number(r.score),
+    total: r.total,
+    mode: r.mode,
+    dueAt: r.due_at ? Date.parse(r.due_at) : null,
+    submittedAt: Date.parse(r.submitted_at),
+    author: names[r.user_id] || 'A student',
+  }));
+}

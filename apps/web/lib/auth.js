@@ -23,11 +23,7 @@ function set(next) {
 
 async function loadProfile(user) {
   if (!user) return null;
-  const { data } = await supabase
-    .from('profiles')
-    .select('id, display_name, color')
-    .eq('id', user.id)
-    .maybeSingle();
+  const { data } = await supabase.from('profiles').select('*').eq('id', user.id).maybeSingle();
   return data;
 }
 
@@ -81,7 +77,7 @@ export async function updateProfile(fields) {
     .from('profiles')
     .update(fields)
     .eq('id', state.user.id)
-    .select('id, display_name, color')
+    .select('*')
     .maybeSingle();
   if (!error && data) set({ profile: data });
   return error;
