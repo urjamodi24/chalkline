@@ -19,7 +19,7 @@ export function adminClient(env = process.env) {
  * @param {import('@supabase/supabase-js').SupabaseClient} db
  * @param {number} [delay] ms to wait after the last change before saving
  */
-export function createSupabaseStore(db, delay = 1500) {
+export function createSupabaseStore(db, delay = 500) {
   const timers = new Map();
   return {
     async load(name) {

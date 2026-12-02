@@ -89,6 +89,8 @@ test.describe('accounts', () => {
     await owner.mouse.move(500, 360, { steps: 10 });
     await owner.mouse.up();
     await expect(owner.getByTestId('board-canvas')).toHaveAttribute('data-mark-count', '1');
+    // Give the stroke time to reach the sync server and be saved before leaving the page.
+    await owner.waitForTimeout(1500);
     await owner.goto('/boards');
     await expect(owner.getByTestId('board-row')).toHaveCount(1);
     await owner.getByTestId('visibility-toggle').click();
