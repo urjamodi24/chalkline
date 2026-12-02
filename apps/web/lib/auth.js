@@ -1,0 +1,88 @@
+'use client';
+
+import { useSyncExternalStore } from 'react';
+import { supabase } from './supabase';
+
+/**
+ * Who is signed in, shared by every component through one small store.
+ *
+ * status: 'loading' until Supabase has checked the saved session,
+ *         'signedIn' or 'signedOut' after that,
+ *         'disabled' when Supabase is not configured.
+ */
+
+const SERVER = { status: 'loading', session: null, user: null, profile: null };
+let state = SERVER;
+const listeners = new Set();
+let started = false;
+
+function set(next) {
+  state = { ...state, ...next };
+  listeners.forEach((l) => l());
+}
+
+async function loadProfile(user) {
+  if (!user) return null;
+  const { data } = await supabase
+    .from('profiles')
+    .select('id, display_name, color')
+    .eq('id', user.id)
+    .maybeSingle();
+  return data;
+}
+
+function start() {
+  if (started) return;
+  started = true;
+  if (!supabase) {
+    set({ status: 'disabled' });
+    return;
+  }
+  const apply = async (session) => {
+    const user = session?.user ?? null;
+    set({ session, user, status: user ? 'signedIn' : 'signedOut' });
+    if (user && state.profile?.id !== user.id) set({ profile: await loadProfile(user) });
+    if (!user) set({ profile: null });
+  };
+  supabase.auth.getSession().then(({ data }) => apply(data.session));
+  supabase.auth.onAuthStateChange((_event, session) => {
+    // Supabase asks us not to call it from inside this callback, so defer.
+    setTimeout(() => apply(session), 0);
+  });
+}
+
+function subscribe(listener) {
+  start();
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+export function useAuth() {
+  return useSyncExternalStore(
+    subscribe,
+    () => state,
+    () => SERVER,
+  );
+}
+
+/** The current access token, for the sync server. */
+export function accessToken() {
+  return state.session?.access_token || null;
+}
+
+export async function signOut() {
+  await supabase?.auth.signOut();
+}
+
+/** @param {{ display_name?: string, color?: string }} fields */
+export async function updateProfile(fields) {
+  if (!state.user) return;
+  const { data, error } = await supabase
+    .from('profiles')
+    .update(fields)
+    .eq('id', state.user.id)
+    .select('id, display_name, color')
+    .maybeSingle();
+  if (!error && data) set({ profile: data });
+  return error;
+}

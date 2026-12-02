@@ -1,0 +1,997 @@
+'use client';
+
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  STICKY_SIZE,
+  applyUpdate,
+  attachTarget,
+  boardAt,
+  bounds,
+  compressGaps,
+  hitTest,
+  layerRange,
+  parseEvent,
+  randomId,
+  textSize,
+  timelineBounds,
+} from '@chalkline/shared';
+import { addEvent, addEvents, useRoom } from '@/lib/useRoom';
+import { buildTemplate } from '@/lib/templates';
+import { useIdentity } from '@/lib/identity';
+import {
+  LASER_LIFE,
+  drawBackground,
+  drawLaser,
+  drawMark,
+  drawMindMapEdges,
+  drawSelection,
+} from '@/lib/draw';
+import Toolbar, { INK_COLORS, WIDTHS } from './Toolbar';
+import TopBar from './TopBar';
+import ReplayBar from './ReplayBar';
+import NamePrompt from './NamePrompt';
+import PropertiesPanel from './PropertiesPanel';
+import ZoomControls from './ZoomControls';
+import PrivateNotice from './PrivateNotice';
+import { useSavedRoom } from '@/lib/useSavedRoom';
+
+const SHORTCUTS = {
+  v: 'select',
+  h: 'pan',
+  p: 'pen',
+  e: 'eraser',
+  k: 'laser',
+  r: 'rect',
+  o: 'ellipse',
+  d: 'diamond',
+  a: 'arrow',
+  l: 'line',
+  t: 'text',
+  s: 'sticky',
+  n: 'node',
+};
+const LABELLED = new Set(['rect', 'ellipse', 'diamond']);
+const BRANCH_COLORS = ['#2e86ab', '#3bb273', '#f29e4c', '#9b5de5', '#e84855', '#4f46e5'];
+const SHAPE_TOOLS = new Set(['rect', 'ellipse', 'diamond', 'line', 'arrow']);
+const ERASER_RADIUS = 10;
+const MIN_ZOOM = 0.1;
+const MAX_ZOOM = 4;
+const STICKY_DEFAULT = '#f29e4c';
+
+/** Wall-clock time in ms. Only called from event handlers, never while rendering. */
+const now = () => Date.now();
+
+/** Rounds to one decimal place so stored points stay small. */
+const round = (n) => Math.round(n * 10) / 10;
+const clampZoom = (z) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z));
+
+/** True when a board point is on a mark, for the select tool. Closed shapes count inside too. */
+function picks(mark, p, zoom) {
+  if (mark.tool === 'pen' || mark.tool === 'line' || mark.tool === 'arrow') {
+    return hitTest(mark, p, 8 / zoom);
+  }
+  const box = bounds(mark);
+  const pad = 4 / zoom;
+  return (
+    p[0] >= box.x - pad &&
+    p[0] <= box.x + box.width + pad &&
+    p[1] >= box.y - pad &&
+    p[1] <= box.y + box.height + pad
+  );
+}
+
+export default function Board({ roomId }) {
+  const [user, setName, identityLoaded] = useIdentity();
+  const { room, events, status, synced, peers, canUndo, canRedo } = useRoom(roomId, user);
+  const { saved, save } = useSavedRoom('board', roomId);
+
+  const [tool, setToolState] = useState('pen');
+  const [color, setColor] = useState(INK_COLORS[0]);
+  const [width, setWidth] = useState(WIDTHS[1]);
+  const [copied, setCopied] = useState(false);
+  const [selectedId, setSelectedId] = useState(null);
+  const [panning, setPanning] = useState(false);
+  const [spaceHeld, setSpaceHeld] = useState(false);
+
+  // Text or sticky note being typed: { kind, x, y, value, editingId? } in board coordinates.
+  const [editor, setEditorState] = useState(null);
+  const editorRef = useRef(null);
+  const setEditor = (value) => {
+    editorRef.current = value;
+    setEditorState(value);
+  };
+
+  // The view onto the infinite board: top-left corner in board units, and zoom.
+  const [cam, setCamState] = useState({ x: 0, y: 0, zoom: 1 });
+  const camRef = useRef(cam);
+  const setCam = useCallback((next) => {
+    camRef.current = typeof next === 'function' ? next(camRef.current) : next;
+    setCamState(camRef.current);
+  }, []);
+
+  // Replay state
+  const [mode, setMode] = useState('live');
+  const [time, setTimeState] = useState(0);
+  const timeRef = useRef(0);
+  const setTime = useCallback((t) => {
+    timeRef.current = t;
+    setTimeState(t);
+  }, []);
+  const [playing, setPlaying] = useState(false);
+  const [speed, setSpeed] = useState(1);
+
+  const canvasRef = useRef(null);
+  const sizeRef = useRef({ width: 0, height: 0 });
+  const draftRef = useRef(null); // the mark this user is drawing right now
+  const eraseRef = useRef(null); // Set of ids the eraser has touched in this drag
+  const dragRef = useRef(null); // { id, start, dx, dy } while moving a selected mark
+  const panRef = useRef(null); // { x, y, cam } while panning
+  const laserRef = useRef([]); // this user's laser trail: [x, y, time]
+  const frameRef = useRef(0);
+
+  // ---------- What to draw ----------
+
+  const liveMarks = useMemo(() => boardAt(events), [events]);
+  const replayEvents = useMemo(() => compressGaps(events), [events]);
+  const timeline = useMemo(() => timelineBounds(replayEvents), [replayEvents]);
+  const replayMarks = useMemo(
+    () => (mode === 'replay' ? boardAt(replayEvents, time) : []),
+    [mode, replayEvents, time],
+  );
+  const selected = useMemo(
+    () => (selectedId ? liveMarks.find((m) => m.id === selectedId) || null : null),
+    [liveMarks, selectedId],
+  );
+
+  // The canvas is drawn outside React, so the latest scene is kept in a ref.
+  const sceneRef = useRef({});
+
+  const render = useCallback(() => {
+    frameRef.current = 0;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const { width: w, height: h } = sizeRef.current;
+    const { x, y, zoom } = camRef.current;
+    const dpr = window.devicePixelRatio || 1;
+    ctx.setTransform(dpr * zoom, 0, 0, dpr * zoom, -x * zoom * dpr, -y * zoom * dpr);
+    drawBackground(ctx, { x, y, width: w / zoom, height: h / zoom }, zoom);
+
+    const scene = sceneRef.current;
+    if (scene.mode === 'replay') {
+      drawMindMapEdges(ctx, scene.replayMarks);
+      for (const m of scene.replayMarks) {
+        const complete = !(m.tool === 'pen' && scene.time < m.ts + (m.duration || 0));
+        drawMark(ctx, m, { complete });
+      }
+      return;
+    }
+
+    const erasing = eraseRef.current;
+    const drag = dragRef.current;
+    drawMindMapEdges(ctx, scene.liveMarks || []);
+    for (const m of scene.liveMarks || []) {
+      const shown = drag?.id === m.id ? applyUpdate(m, { move: [drag.dx, drag.dy] }) : m;
+      drawMark(ctx, shown, { alpha: erasing?.has(m.id) ? 0.2 : 1 });
+    }
+    if (scene.selected) {
+      const shown =
+        drag?.id === scene.selected.id
+          ? applyUpdate(scene.selected, { move: [drag.dx, drag.dy] })
+          : scene.selected;
+      drawSelection(ctx, shown, zoom);
+    }
+    // Other people's strokes in progress and laser pointers, shared through presence.
+    for (const p of scene.peers || []) {
+      if (p.draft) drawMark(ctx, p.draft, { complete: false, alpha: 0.85 });
+      if (p.laser?.points?.length) drawLaser(ctx, p.laser.points, p.laser.now, zoom, p.user.color);
+    }
+    if (draftRef.current) drawMark(ctx, draftRef.current, { complete: false });
+
+    const t = now();
+    const hadLaser = laserRef.current.length > 0;
+    laserRef.current = laserRef.current.filter((pt) => t - pt[2] < LASER_LIFE);
+    if (laserRef.current.length) drawLaser(ctx, laserRef.current, t, zoom);
+    if (hadLaser) scene.onLaserFrame?.();
+  }, []);
+
+  const requestRender = useCallback(() => {
+    if (!frameRef.current) frameRef.current = requestAnimationFrame(render);
+  }, [render]);
+
+  useLayoutEffect(() => {
+    sceneRef.current = { ...sceneRef.current, mode, liveMarks, replayMarks, time, peers, selected };
+    requestRender();
+  }, [requestRender, mode, liveMarks, replayMarks, time, peers, selected, cam]);
+
+  // Keep the canvas the size of the window, sharp on high-density screens.
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const resize = () => {
+      const rect = canvas.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      sizeRef.current = { width: rect.width, height: rect.height };
+      canvas.width = Math.round(rect.width * dpr);
+      canvas.height = Math.round(rect.height * dpr);
+      render();
+    };
+    const observer = new ResizeObserver(resize);
+    observer.observe(canvas);
+    resize();
+    return () => observer.disconnect();
+  }, [render, user]);
+
+  // ---------- Coordinates ----------
+
+  /** Screen position (relative to the canvas) to board position. */
+  const toBoard = (sx, sy) => {
+    const { x, y, zoom } = camRef.current;
+    return [sx / zoom + x, sy / zoom + y];
+  };
+  /** Board position to screen position, for overlays positioned by React. */
+  const toScreen = (bx, by) => [(bx - cam.x) * cam.zoom, (by - cam.y) * cam.zoom];
+
+  /** Zooms by a factor, keeping the board point under (sx, sy) still. */
+  const zoomAt = useCallback(
+    (factor, sx, sy) => {
+      setCam((c) => {
+        const zoom = clampZoom(c.zoom * factor);
+        const bx = sx / c.zoom + c.x;
+        const by = sy / c.zoom + c.y;
+        return { zoom, x: bx - sx / zoom, y: by - sy / zoom };
+      });
+    },
+    [setCam],
+  );
+
+  const zoomAtCenter = useCallback(
+    (factor) => zoomAt(factor, sizeRef.current.width / 2, sizeRef.current.height / 2),
+    [zoomAt],
+  );
+
+  // Scroll to move around the board in x and y; Ctrl/Cmd + scroll (or pinch) to zoom.
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const onWheel = (e) => {
+      e.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      if (e.ctrlKey || e.metaKey) {
+        zoomAt(Math.exp(-e.deltaY * 0.01), e.clientX - rect.left, e.clientY - rect.top);
+        return;
+      }
+      const scale = e.deltaMode === 1 ? 16 : 1; // lines vs pixels
+      let dx = e.deltaX * scale;
+      let dy = e.deltaY * scale;
+      if (e.shiftKey && dx === 0) [dx, dy] = [dy, 0]; // Shift + wheel scrolls sideways
+      setCam((c) => ({ ...c, x: c.x + dx / c.zoom, y: c.y + dy / c.zoom }));
+    };
+    canvas.addEventListener('wheel', onWheel, { passive: false });
+    return () => canvas.removeEventListener('wheel', onWheel);
+  }, [zoomAt, setCam, user]);
+
+  // ---------- Presence (cursor, in-progress stroke, laser) ----------
+
+  const presenceRef = useRef({ pending: null, frame: 0 });
+  const sharePresence = useCallback(
+    (fields) => {
+      const awareness = room?.provider.awareness;
+      if (!awareness) return;
+      const p = presenceRef.current;
+      p.pending = { ...p.pending, ...fields };
+      if (p.frame) return;
+      // Send at most once per animation frame.
+      p.frame = requestAnimationFrame(() => {
+        p.frame = 0;
+        const current = awareness.getLocalState() || {};
+        awareness.setLocalState({ ...current, ...p.pending });
+        p.pending = null;
+      });
+    },
+    [room],
+  );
+
+  // While our laser trail is fading, keep drawing frames and keep peers updated.
+  useEffect(() => {
+    sceneRef.current.onLaserFrame = () => {
+      const points = laserRef.current;
+      sharePresence({ laser: points.length ? { now: now(), points } : null });
+      if (points.length) requestRender();
+    };
+  }, [requestRender, sharePresence]);
+
+  // Peers' laser trails fade on our screen too.
+  useEffect(() => {
+    if (!peers.some((p) => p.laser?.points?.length)) return;
+    let frame = requestAnimationFrame(function loop() {
+      requestRender();
+      frame = requestAnimationFrame(loop);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [peers, requestRender]);
+
+  // ---------- Editing ----------
+
+  const commitEditor = () => {
+    const ed = editorRef.current;
+    setEditor(null); // clears the ref at once, so a blur right after Enter does not commit twice
+    if (!ed || !room) return;
+    if (ed.editingId) {
+      const mark = liveMarks.find((m) => m.id === ed.editingId);
+      if (mark?.tool === 'node') {
+        setSelectedId(mark.id);
+        setToolState('select');
+      }
+      if (!mark || (mark.text || '') === ed.value) {
+        // A brand-new node left empty is removed again.
+        if (mark?.tool === 'node' && !ed.value.trim()) {
+          addEvent(room, {
+            id: randomId(),
+            author: user.id,
+            tool: 'eraser',
+            ts: now(),
+            targets: [mark.id],
+          });
+          setSelectedId(mark.parent || null);
+        }
+        return;
+      }
+      if ((mark.tool === 'text' || mark.tool === 'node') && !ed.value.trim()) {
+        if (mark.tool === 'node') setSelectedId(mark.parent || null);
+        addEvent(room, {
+          id: randomId(),
+          author: user.id,
+          tool: 'eraser',
+          ts: now(),
+          targets: [mark.id],
+        });
+      } else {
+        addEvent(room, {
+          id: randomId(),
+          author: user.id,
+          tool: 'update',
+          ts: now(),
+          targets: [mark.id],
+          props: { text: ed.value },
+        });
+      }
+      return;
+    }
+    if (!ed.value.trim()) return; // an empty new note or text adds nothing
+    addEvent(
+      room,
+      parseEvent({
+        id: randomId(),
+        author: user.id,
+        tool: ed.kind,
+        color: ed.kind === 'sticky' && color === INK_COLORS[0] ? STICKY_DEFAULT : color,
+        width,
+        ts: now(),
+        points: [[round(ed.x), round(ed.y)]],
+        text: ed.value,
+      }),
+    );
+  };
+
+  /**
+   * Adds a mind map node. With a parent it becomes that node's child; without one it is
+   * the centre of a new map at the given point. Opens the editor on it straight away.
+   */
+  const addNode = (parent, at) => {
+    if (!room) return;
+    const id = randomId();
+    addEvent(
+      room,
+      parseEvent({
+        id,
+        author: user.id,
+        tool: 'node',
+        color: nodeColor(parent),
+        width: 2,
+        ts: now(),
+        points: [parent ? parent.points[0] : [round(at[0]), round(at[1])]],
+        text: '',
+        ...(parent ? { parent: parent.id } : {}),
+      }),
+    );
+    setSelectedId(id);
+    setToolState('select');
+    setEditor({ kind: 'node', editingId: id, value: '' });
+  };
+
+  /** Centre nodes use the current ink; each first-level branch gets its own colour. */
+  const nodeColor = (parent) => {
+    if (!parent) return color === INK_COLORS[0] ? '#4f46e5' : color;
+    if (parent.parent) return parent.color;
+    const siblings = liveMarks.filter((m) => m.parent === parent.id).length;
+    return BRANCH_COLORS[siblings % BRANCH_COLORS.length];
+  };
+
+  const viewCentre = () => {
+    const { width: w, height: h } = sizeRef.current;
+    return toBoard(w / 2, h / 2);
+  };
+
+  const insertTemplate = (kind) => {
+    if (!room) return;
+    commitEditor();
+    addEvents(room, buildTemplate(kind, viewCentre(), user.id, now()));
+    setSelectedId(null);
+    setToolState('select');
+  };
+
+  const setTool = (t) => {
+    commitEditor();
+    if (t !== 'select') setSelectedId(null);
+    setToolState(t);
+  };
+
+  const updateSelected = (props) => {
+    if (!selected) return;
+    addEvent(room, {
+      id: randomId(),
+      author: user.id,
+      tool: 'update',
+      ts: now(),
+      targets: [selected.id],
+      props,
+    });
+  };
+
+  const deleteSelected = () => {
+    if (!selected) return;
+    addEvent(room, {
+      id: randomId(),
+      author: user.id,
+      tool: 'eraser',
+      ts: now(),
+      targets: [selected.id],
+    });
+    setSelectedId(null);
+  };
+
+  // ---------- Pointer input ----------
+
+  const pointFrom = (e) => {
+    const rect = canvasRef.current.getBoundingClientRect();
+    const [x, y] = toBoard(e.clientX - rect.left, e.clientY - rect.top);
+    const pressure = e.pointerType === 'pen' ? round(e.pressure || 0.5) : 0.5;
+    return [round(x), round(y), pressure];
+  };
+
+  const eraseAt = (point) => {
+    const radius = ERASER_RADIUS / camRef.current.zoom;
+    for (const m of liveMarks) {
+      if (hitTest(m, point, radius)) eraseRef.current.add(m.id);
+    }
+  };
+
+  const onPointerDown = (e) => {
+    if (!room) return;
+    const wantsPan =
+      e.button === 1 || spaceHeld || tool === 'pan' || (mode === 'replay' && e.button === 0);
+    if (wantsPan) {
+      e.preventDefault();
+      canvasRef.current.setPointerCapture(e.pointerId);
+      panRef.current = { x: e.clientX, y: e.clientY, cam: camRef.current };
+      setPanning(true);
+      return;
+    }
+    if (mode !== 'live' || e.button !== 0) return;
+    const point = pointFrom(e);
+
+    if (tool === 'node') {
+      e.preventDefault();
+      commitEditor();
+      addNode(null, point);
+      return;
+    }
+
+    if (tool === 'text' || tool === 'sticky') {
+      e.preventDefault(); // keep focus on the editor we are about to open
+      commitEditor();
+      const at = tool === 'sticky' ? [point[0] - STICKY_SIZE / 2, point[1] - 30] : point;
+      setEditor({ kind: tool, x: at[0], y: at[1], value: '' });
+      return;
+    }
+
+    canvasRef.current.setPointerCapture(e.pointerId);
+    if (tool === 'select') {
+      const zoom = camRef.current.zoom;
+      const hit = [...liveMarks].reverse().find((m) => picks(m, point, zoom));
+      setSelectedId(hit?.id ?? null);
+      const laidOut = hit?.tool === 'node' && hit.parent;
+      if (hit && !laidOut) dragRef.current = { id: hit.id, start: point, dx: 0, dy: 0 };
+    } else if (tool === 'eraser') {
+      eraseRef.current = new Set();
+      eraseAt(point);
+    } else if (tool === 'laser') {
+      laserRef.current.push([point[0], point[1], now()]);
+    } else {
+      draftRef.current = {
+        id: randomId(),
+        author: user.id,
+        tool,
+        color,
+        width,
+        ts: now(),
+        duration: 0,
+        points: tool === 'pen' ? [point] : [point.slice(0, 2), point.slice(0, 2)],
+      };
+    }
+    requestRender();
+  };
+
+  const onPointerMove = (e) => {
+    if (panRef.current) {
+      const { x, y, cam: start } = panRef.current;
+      setCam({
+        ...start,
+        x: start.x - (e.clientX - x) / start.zoom,
+        y: start.y - (e.clientY - y) / start.zoom,
+      });
+      return;
+    }
+    const point = pointFrom(e);
+    const cursor = { x: point[0], y: point[1] };
+    const draft = draftRef.current;
+    if (draft) {
+      if (draft.tool === 'pen') {
+        // Use every sample the browser collected since the last event, for smooth lines.
+        const samples = e.nativeEvent.getCoalescedEvents?.() || [e.nativeEvent];
+        for (const s of samples) draft.points.push(pointFrom(s));
+      } else {
+        draft.points[1] = point.slice(0, 2);
+      }
+      sharePresence({ cursor, draft: { ...draft, points: [...draft.points] } });
+      requestRender();
+      return;
+    }
+    if (dragRef.current) {
+      dragRef.current.dx = round(point[0] - dragRef.current.start[0]);
+      dragRef.current.dy = round(point[1] - dragRef.current.start[1]);
+      requestRender();
+    } else if (eraseRef.current) {
+      eraseAt(point);
+      requestRender();
+    } else if (tool === 'laser' && e.buttons === 1) {
+      laserRef.current.push([point[0], point[1], now()]);
+      requestRender();
+    }
+    sharePresence({ cursor });
+  };
+
+  const onPointerUp = () => {
+    if (panRef.current) {
+      panRef.current = null;
+      setPanning(false);
+      return;
+    }
+    const draft = draftRef.current;
+    draftRef.current = null;
+    if (draft) {
+      const [a, b] = draft.points;
+      const tooSmall = SHAPE_TOOLS.has(draft.tool) && Math.hypot(b[0] - a[0], b[1] - a[1]) < 3;
+      if (!tooSmall) {
+        draft.duration = now() - draft.ts;
+        if (draft.tool === 'arrow' || draft.tool === 'line') {
+          const from = attachTarget(liveMarks, a);
+          const to = attachTarget(liveMarks, b);
+          if (from) draft.from = from.id;
+          if (to && to.id !== from?.id) draft.to = to.id;
+        }
+        addEvent(room, parseEvent(draft));
+      }
+      sharePresence({ draft: null });
+    }
+    const drag = dragRef.current;
+    dragRef.current = null;
+    if (drag && (drag.dx || drag.dy)) {
+      addEvent(room, {
+        id: randomId(),
+        author: user.id,
+        tool: 'update',
+        ts: now(),
+        targets: [drag.id],
+        props: { move: [drag.dx, drag.dy] },
+      });
+    }
+    const erased = eraseRef.current;
+    eraseRef.current = null;
+    if (erased?.size) {
+      addEvent(room, {
+        id: randomId(),
+        author: user.id,
+        tool: 'eraser',
+        ts: now(),
+        targets: [...erased],
+      });
+    }
+    requestRender();
+  };
+
+  // Double-click text or a sticky note to edit it.
+  const onDoubleClick = (e) => {
+    if (mode !== 'live' || tool !== 'select') return;
+    const point = pointFrom(e);
+    const zoom = camRef.current.zoom;
+    const hit = [...liveMarks]
+      .reverse()
+      .find(
+        (m) =>
+          (m.tool === 'text' || m.tool === 'sticky' || m.tool === 'node' || LABELLED.has(m.tool)) &&
+          picks(m, point, zoom),
+      );
+    if (!hit) return;
+    setSelectedId(hit.id);
+    setEditor({
+      kind: LABELLED.has(hit.tool) ? 'label' : hit.tool,
+      x: hit.points[0][0],
+      y: hit.points[0][1],
+      value: hit.text || '',
+      editingId: hit.id,
+      color: hit.color,
+      width: hit.width,
+    });
+  };
+
+  const undo = useCallback(() => room?.undoManager.undo(), [room]);
+  const redo = useCallback(() => room?.undoManager.redo(), [room]);
+
+  // Keyboard shortcuts, ignored while typing. The handler reads the latest values from a ref.
+  const keyRef = useRef({});
+  useEffect(() => {
+    keyRef.current = {
+      undo,
+      redo,
+      mode,
+      selected,
+      deleteSelected,
+      setTool,
+      zoomAtCenter,
+      setCam,
+      addNode,
+      viewCentre,
+      liveMarks,
+    };
+  });
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.target.closest?.('input, textarea')) return;
+      const k = keyRef.current;
+      const key = e.key.toLowerCase();
+      const mod = e.ctrlKey || e.metaKey;
+      if (key === ' ') {
+        e.preventDefault();
+        setSpaceHeld(true);
+      } else if (mod && key === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) k.redo();
+        else k.undo();
+      } else if (mod && key === 'y') {
+        e.preventDefault();
+        k.redo();
+      } else if (mod && key === '0') {
+        e.preventDefault();
+        k.setCam({ x: 0, y: 0, zoom: 1 });
+      } else if (mod && (key === '=' || key === '+')) {
+        e.preventDefault();
+        k.zoomAtCenter(1.2);
+      } else if (mod && key === '-') {
+        e.preventDefault();
+        k.zoomAtCenter(1 / 1.2);
+      } else if ((key === 'delete' || key === 'backspace') && k.selected) {
+        e.preventDefault();
+        k.deleteSelected();
+      } else if (key === 'tab' && k.selected?.tool === 'node' && k.mode === 'live') {
+        e.preventDefault();
+        k.addNode(k.selected);
+      } else if (key === 'enter' && k.selected?.tool === 'node' && k.mode === 'live') {
+        e.preventDefault();
+        const parent = k.liveMarks.find((m) => m.id === k.selected.parent);
+        k.addNode(parent || k.selected);
+      } else if (key === 'm' && !mod && k.mode === 'live') {
+        e.preventDefault(); // so the M is not typed into the new node
+        k.addNode(null, k.viewCentre());
+      } else if (key === 'escape') {
+        setSelectedId(null);
+      } else if (!mod && !e.altKey && SHORTCUTS[key] && k.mode === 'live') {
+        k.setTool(SHORTCUTS[key]);
+      }
+    };
+    const onKeyUp = (e) => e.key === ' ' && setSpaceHeld(false);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, []);
+
+  // ---------- Replay ----------
+
+  const startReplay = () => {
+    commitEditor();
+    setSelectedId(null);
+    setMode('replay');
+    setTime(timeline.start);
+    setSpeed(1);
+    setPlaying(true);
+  };
+
+  const exitReplay = () => {
+    setPlaying(false);
+    setMode('live');
+  };
+
+  useEffect(() => {
+    if (mode !== 'replay' || !playing) return;
+    let last = performance.now();
+    let frame;
+    const tick = (t) => {
+      const next = Math.min(timeRef.current + (t - last) * speed, timeline.end);
+      last = t;
+      setTime(next);
+      if (next >= timeline.end) setPlaying(false);
+      else frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [mode, playing, speed, timeline.end, setTime]);
+
+  // ---------- Sharing ----------
+
+  const share = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+    } catch {
+      window.prompt('Copy this link to invite someone', window.location.href);
+    }
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1800);
+  };
+
+  // ---------- Layout ----------
+
+  if (!identityLoaded) return null;
+  if (status === 'denied') return <PrivateNotice what="board" />;
+
+  let cursorClass = 'cursor-crosshair';
+  if (panning) cursorClass = 'cursor-grabbing';
+  else if (spaceHeld || tool === 'pan' || mode === 'replay') cursorClass = 'cursor-grab';
+  else if (tool === 'select') cursorClass = 'cursor-default';
+  else if (tool === 'text' || tool === 'sticky') cursorClass = 'cursor-text';
+
+  const connected = status === 'connected' && synced;
+  const editorScreen = editor?.x !== undefined ? toScreen(editor.x, editor.y) : null;
+  // Node and label editors sit on the mark they edit, wherever the layout put it.
+  const editedMark = editor?.editingId ? liveMarks.find((m) => m.id === editor.editingId) : null;
+  let editedBox = null;
+  let editedFont = 16;
+  if (editedMark && (editor.kind === 'node' || editor.kind === 'label')) {
+    const box = bounds(editedMark);
+    const [sx, sy] = toScreen(box.x, box.y);
+    editedBox = [sx, sy, box.width * cam.zoom, box.height * cam.zoom];
+    if (editedMark.tool === 'node') editedFont = editedMark.parent ? 15 : 18;
+  }
+  const editorColor = editor?.color || color;
+  const editorWidth = editor?.width || width;
+  const stickyColor = editor?.editingId
+    ? editorColor
+    : color === INK_COLORS[0]
+      ? STICKY_DEFAULT
+      : color;
+
+  return (
+    <div className="relative h-dvh w-full overflow-hidden bg-[#fbfaf7] select-none">
+      <canvas
+        ref={canvasRef}
+        className={`absolute inset-0 h-full w-full touch-none ${cursorClass}`}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
+        onPointerLeave={() => sharePresence({ cursor: null })}
+        onDoubleClick={onDoubleClick}
+        onContextMenu={(e) => e.preventDefault()}
+        data-testid="board-canvas"
+        data-event-count={events.length}
+        data-mark-count={liveMarks.length}
+        data-cam={`${Math.round(cam.x)},${Math.round(cam.y)},${cam.zoom.toFixed(2)}`}
+        aria-label="Whiteboard"
+      />
+
+      {editor && editor.kind === 'text' && (
+        <textarea
+          autoFocus
+          value={editor.value}
+          onChange={(e) => setEditor({ ...editor, value: e.target.value })}
+          onBlur={commitEditor}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault();
+              commitEditor();
+            } else if (e.key === 'Escape') {
+              setEditor(null);
+            }
+          }}
+          data-testid="text-input"
+          placeholder="Type, then Enter"
+          rows={Math.max(1, editor.value.split('\n').length)}
+          className="absolute z-10 resize-none border-0 bg-transparent p-0 leading-[1.25] outline-none"
+          style={{
+            left: editorScreen[0],
+            top: editorScreen[1],
+            right: 16,
+            color: editorColor,
+            fontSize: textSize(editorWidth) * cam.zoom,
+          }}
+        />
+      )}
+
+      {editor && (editor.kind === 'node' || editor.kind === 'label') && editedBox && (
+        <textarea
+          autoFocus
+          value={editor.value}
+          onChange={(e) => setEditor({ ...editor, value: e.target.value })}
+          onBlur={commitEditor}
+          onKeyDown={(e) => {
+            if (e.key === 'Tab' && editor.kind === 'node') {
+              // Finish this node and branch straight off it.
+              e.preventDefault();
+              const node = liveMarks.find((m) => m.id === editor.editingId);
+              commitEditor();
+              if (node && editor.value.trim()) addNode({ ...node, text: editor.value });
+            } else if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Escape') {
+              e.preventDefault();
+              commitEditor();
+            }
+          }}
+          data-testid="node-input"
+          placeholder={editor.kind === 'node' ? 'Idea' : 'Label'}
+          rows={Math.max(1, editor.value.split('\n').length)}
+          className="absolute z-10 resize-none overflow-hidden rounded-lg border-0 bg-white/90 text-center font-medium text-stone-800 shadow-md outline-none ring-2 ring-indigo-400"
+          style={{
+            left: editedBox[0],
+            top: editedBox[1] + editedBox[3] / 2 - (editedFont * cam.zoom * 1.6) / 2,
+            width: Math.max(editedBox[2], 140 * cam.zoom),
+            fontSize: editedFont * cam.zoom,
+            lineHeight: 1.3,
+            padding: `${2 * cam.zoom}px ${8 * cam.zoom}px`,
+          }}
+        />
+      )}
+
+      {editor && editor.kind === 'sticky' && (
+        <textarea
+          autoFocus
+          value={editor.value}
+          onChange={(e) => setEditor({ ...editor, value: e.target.value })}
+          onBlur={commitEditor}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) {
+              e.preventDefault();
+              commitEditor();
+            }
+          }}
+          data-testid="sticky-input"
+          placeholder="Write a note…"
+          className="absolute z-10 resize-none rounded-md border-0 text-stone-800 shadow-lg outline-none ring-2 ring-indigo-400"
+          style={{
+            left: editorScreen[0],
+            top: editorScreen[1],
+            width: STICKY_SIZE * cam.zoom,
+            height: STICKY_SIZE * cam.zoom,
+            padding: `${16 * cam.zoom}px ${14 * cam.zoom}px`,
+            fontSize: 16 * cam.zoom,
+            lineHeight: 1.25,
+            background: '#fffaf0',
+            borderTop: `${6 * cam.zoom}px solid ${stickyColor}`,
+          }}
+        />
+      )}
+
+      {/* Other people's cursors */}
+      {mode === 'live' &&
+        peers.map((p) => {
+          if (!p.cursor) return null;
+          const [sx, sy] = toScreen(p.cursor.x, p.cursor.y);
+          return (
+            <div
+              key={p.clientId}
+              className="pointer-events-none absolute left-0 top-0 z-20 transition-transform duration-75 ease-linear"
+              style={{ transform: `translate(${sx}px, ${sy}px)` }}
+              data-testid="peer-cursor"
+            >
+              <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+                <path d="M2 2l5 14 2-6 6-2z" fill={p.user.color} stroke="white" strokeWidth="1.5" />
+              </svg>
+              <span
+                className="-mt-1 ml-3 block whitespace-nowrap rounded-md px-1.5 py-0.5 text-xs font-medium text-white shadow-sm"
+                style={{ background: p.user.color }}
+              >
+                {p.user.name}
+              </span>
+            </div>
+          );
+        })}
+
+      <TopBar
+        user={user}
+        peers={peers}
+        connected={connected}
+        mode={mode}
+        canReplay={events.length > 0}
+        onToggleReplay={mode === 'live' ? startReplay : exitReplay}
+        onShare={share}
+        copied={copied}
+        saved={saved}
+        onSave={save}
+      />
+
+      {mode === 'live' && selected && (
+        <PropertiesPanel
+          key={selected.id}
+          mark={selected}
+          onChange={updateSelected}
+          onFront={() => updateSelected({ z: layerRange(liveMarks).max + 1 })}
+          onBack={() => updateSelected({ z: layerRange(liveMarks).min - 1 })}
+          onDelete={deleteSelected}
+          onClose={() => setSelectedId(null)}
+        />
+      )}
+
+      {/* Bottom controls */}
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex items-end justify-center p-4">
+        <div className="pointer-events-auto">
+          {mode === 'live' ? (
+            <Toolbar
+              tool={tool}
+              setTool={setTool}
+              color={color}
+              setColor={setColor}
+              width={width}
+              setWidth={setWidth}
+              onUndo={undo}
+              onRedo={redo}
+              canUndo={canUndo}
+              canRedo={canRedo}
+              disabled={!room}
+              onTemplate={insertTemplate}
+            />
+          ) : (
+            <ReplayBar
+              start={timeline.start}
+              end={timeline.end}
+              time={time}
+              setTime={setTime}
+              playing={playing}
+              setPlaying={setPlaying}
+              speed={speed}
+              setSpeed={setSpeed}
+              onExit={exitReplay}
+            />
+          )}
+        </div>
+      </div>
+
+      <div className="pointer-events-none absolute bottom-4 right-4 z-30 hidden lg:block">
+        <ZoomControls
+          zoom={cam.zoom}
+          onZoomIn={() => zoomAtCenter(1.2)}
+          onZoomOut={() => zoomAtCenter(1 / 1.2)}
+          onReset={() => setCam({ x: 0, y: 0, zoom: 1 })}
+        />
+      </div>
+
+      {mode === 'replay' && (
+        <div className="pointer-events-none absolute left-1/2 top-20 z-20 -translate-x-1/2 rounded-full bg-stone-900/80 px-3 py-1 text-xs font-medium text-white">
+          Replaying the lesson · drag to look around · long pauses are shortened
+        </div>
+      )}
+
+      {!user && <NamePrompt onSubmit={setName} />}
+    </div>
+  );
+}

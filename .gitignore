@@ -1,0 +1,15 @@
+node_modules/
+.next/
+out/
+build/
+dist/
+coverage/
+test-results/
+playwright-report/
+apps/sync/data/
+.env
+.env*.local
+.vercel
+*.log
+.DS_Store
+next-env.d.ts
