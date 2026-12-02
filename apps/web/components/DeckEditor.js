@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Check, GraduationCap, Share2, Trash2 } from 'lucide-react';
+import { Check, Gamepad2, GraduationCap, Share2, Trash2 } from 'lucide-react';
 import { dueQueue } from '@chalkline/shared';
 import { useDeck } from '@/lib/useDeck';
 import { useMyDecks } from '@/lib/localStore';
@@ -114,6 +114,15 @@ export default function DeckEditor({ deckId }) {
             {copied ? <Check size={17} /> : <Share2 size={17} />}
             {copied ? 'Link copied' : 'Share'}
           </button>
+          <Link
+            href={`/d/${deckId}/games`}
+            data-testid="games"
+            className={`flex h-10 items-center gap-2 rounded-xl border border-stone-300 bg-white px-3.5 text-sm font-medium text-stone-700 shadow-sm hover:bg-stone-50 ${
+              cards.length === 0 ? 'pointer-events-none opacity-40' : ''
+            }`}
+          >
+            <Gamepad2 size={17} /> Games
+          </Link>
           <Link
             href={`/d/${deckId}/study`}
             aria-disabled={cards.length === 0}

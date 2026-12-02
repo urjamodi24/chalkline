@@ -17,6 +17,12 @@ export default function AppHeader() {
         <Link href="/decks" className="rounded-lg px-3 py-2 hover:bg-stone-100">
           Flashcards
         </Link>
+        <Link href="/quizzes" className="rounded-lg px-3 py-2 hover:bg-stone-100">
+          Quizzes
+        </Link>
+        <Link href="/dashboard" className="rounded-lg px-3 py-2 hover:bg-stone-100">
+          Progress
+        </Link>
         <span className="ml-2">
           <AccountButton />
         </span>

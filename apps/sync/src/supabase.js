@@ -60,9 +60,9 @@ export function createSupabaseStore(db, delay = 1500) {
   };
 }
 
-/** Sync room name to rooms.id: boards use their id, decks are "deck-<id>". */
+/** Sync room name to rooms.id: boards use their id; decks and quizzes are "deck-<id>", "quiz-<id>". */
 export function roomIdFor(name) {
-  return name.startsWith('deck-') ? name.slice(5) : name;
+  return name.replace(/^(deck|quiz)-/, '');
 }
 
 /**

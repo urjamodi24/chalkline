@@ -50,20 +50,38 @@ export function useStored(key, fallback) {
   return [value, set];
 }
 
-const DECKS_KEY = 'chalkline:decks';
 const EMPTY = [];
+
+/**
+ * Decks or quizzes this browser created or opened, newest first.
+ * @param {'decks' | 'quizzes'} kind
+ */
+export function useMyItems(kind) {
+  const key = `chalkline:${kind}`;
+  const [items, setItems] = useStored(key, EMPTY);
+  const remember = useCallback(
+    (id, title) => {
+      const list = JSON.parse(localStorage.getItem(key) || '[]');
+      const rest = list.filter((d) => d.id !== id);
+      write(key, [{ id, title, openedAt: Date.now() }, ...rest].slice(0, 100));
+    },
+    [key],
+  );
+  const forget = useCallback(
+    (id) => setItems((items || []).filter((d) => d.id !== id)),
+    [items, setItems],
+  );
+  return { items, remember, forget };
+}
 
 /** Decks this browser created or opened, newest first. */
 export function useMyDecks() {
-  const [decks, setDecks] = useStored(DECKS_KEY, EMPTY);
-  const remember = useCallback((id, title) => {
-    const list = JSON.parse(localStorage.getItem(DECKS_KEY) || '[]');
-    const rest = list.filter((d) => d.id !== id);
-    write(DECKS_KEY, [{ id, title, openedAt: Date.now() }, ...rest].slice(0, 100));
-  }, []);
-  const forget = useCallback(
-    (id) => setDecks((decks || []).filter((d) => d.id !== id)),
-    [decks, setDecks],
-  );
-  return { decks, remember, forget };
+  const { items, remember, forget } = useMyItems('decks');
+  return { decks: items, remember, forget };
 }
+
+/** Results of quizzes taken in this browser (guests), keyed by quiz id. */
+export function useLocalResults() {
+  return useStored('chalkline:quiz-results', EMPTY_RESULTS);
+}
+const EMPTY_RESULTS = {};
