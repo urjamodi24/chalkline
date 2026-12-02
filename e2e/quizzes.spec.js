@@ -1,4 +1,15 @@
 ﻿import { test, expect } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+
+/** True when the web app has Supabase settings, from the environment or apps/web/.env.local. */
+const supabaseConfigured = (() => {
+  if (process.env.NEXT_PUBLIC_SUPABASE_URL) return true;
+  try {
+    return /^NEXT_PUBLIC_SUPABASE_URL=\S+/m.test(readFileSync('apps/web/.env.local', 'utf8'));
+  } catch {
+    return false;
+  }
+})();
 
 /** Builds a 5-question German quiz in the builder: one of each type, plus a second multiple choice. */
 async function buildQuiz(page, quizId) {
@@ -57,6 +68,8 @@ test('homework quiz is auto-graded', async ({ page }) => {
 test('a tutor runs a 5-question live quiz and sees two students answer live', async ({
   browser,
 }) => {
+  // Live quizzes run over Supabase Realtime, so they need a Supabase project (not set up in CI).
+  test.skip(!supabaseConfigured, 'needs Supabase settings in apps/web/.env.local');
   const quizId = `lv${Date.now().toString(36)}`;
   const tutor = await (await browser.newContext()).newPage();
   await buildQuiz(tutor, quizId);
