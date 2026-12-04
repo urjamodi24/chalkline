@@ -33,6 +33,8 @@ import NamePrompt from './NamePrompt';
 import PropertiesPanel from './PropertiesPanel';
 import ZoomControls from './ZoomControls';
 import PrivateNotice from './PrivateNotice';
+import HelpButton from './HelpButton';
+import { BoardSkeleton, EmptyBoardHint } from './BoardChrome';
 import { useSavedRoom } from '@/lib/useSavedRoom';
 
 const SHORTCUTS = {
@@ -754,7 +756,7 @@ export default function Board({ roomId }) {
 
   // ---------- Layout ----------
 
-  if (!identityLoaded) return null;
+  if (!identityLoaded) return <BoardSkeleton />;
   if (status === 'denied') return <PrivateNotice what="board" />;
 
   let cursorClass = 'cursor-crosshair';
@@ -783,8 +785,9 @@ export default function Board({ roomId }) {
       ? STICKY_DEFAULT
       : color;
 
+  // overflow-clip (not hidden) so focus or tooltips can never scroll the board sideways.
   return (
-    <div className="relative h-dvh w-full overflow-hidden bg-[#fbfaf7] select-none">
+    <div className="relative h-dvh w-full overflow-clip bg-cream select-none">
       <canvas
         ref={canvasRef}
         className={`absolute inset-0 h-full w-full touch-none ${cursorClass}`}
@@ -892,6 +895,10 @@ export default function Board({ roomId }) {
         />
       )}
 
+      {mode === 'live' && room && synced && user && liveMarks.length === 0 && !editor && (
+        <EmptyBoardHint />
+      )}
+
       {/* Other people's cursors */}
       {mode === 'live' &&
         peers.map((p) => {
@@ -908,7 +915,7 @@ export default function Board({ roomId }) {
                 <path d="M2 2l5 14 2-6 6-2z" fill={p.user.color} stroke="white" strokeWidth="1.5" />
               </svg>
               <span
-                className="-mt-1 ml-3 block whitespace-nowrap rounded-md px-1.5 py-0.5 text-xs font-medium text-white shadow-sm"
+                className="-mt-1 ml-3 block whitespace-nowrap rounded-pill border-2 border-paper px-2 py-0.5 text-12 font-semibold text-white shadow-card"
                 style={{ background: p.user.color }}
               >
                 {p.user.name}
@@ -942,8 +949,15 @@ export default function Board({ roomId }) {
         />
       )}
 
-      {/* Bottom controls */}
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex items-end justify-center p-4">
+      {/* Tools: a bar along the bottom on small screens, a rail on the left on larger ones.
+          In replay the timeline takes the bottom. */}
+      <div
+        className={`pointer-events-none absolute inset-x-0 bottom-0 z-30 flex items-end justify-center p-4 ${
+          mode === 'live'
+            ? 'rail:inset-x-auto rail:bottom-auto rail:left-0 rail:top-1/2 rail:-translate-y-1/2'
+            : ''
+        }`}
+      >
         <div className="pointer-events-auto">
           {mode === 'live' ? (
             <Toolbar
@@ -986,8 +1000,21 @@ export default function Board({ roomId }) {
       </div>
 
       {mode === 'replay' && (
-        <div className="pointer-events-none absolute left-1/2 top-20 z-20 -translate-x-1/2 rounded-full bg-stone-900/80 px-3 py-1 text-xs font-medium text-white">
-          Replaying the lesson · drag to look around · long pauses are shortened
+        <div className="pointer-events-none absolute left-1/2 top-20 z-20 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-pill bg-ink/85 px-3 py-1.5 text-12 font-medium text-white shadow-card backdrop-blur">
+          <span
+            className="h-1.5 w-1.5 rounded-full bg-coral motion-safe:animate-pulse"
+            aria-hidden="true"
+          />
+          Replaying the lesson
+          <span className="hidden sm:inline">
+            · drag to look around · long pauses are shortened
+          </span>
+        </div>
+      )}
+
+      {mode === 'live' && (
+        <div className="hidden rail:block">
+          <HelpButton placement="left" showShortcuts />
         </div>
       )}
 

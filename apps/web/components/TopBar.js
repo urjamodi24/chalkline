@@ -17,7 +17,7 @@ export function LogoMark({ className = 'h-8 w-8' }) {
         strokeLinecap="round"
         strokeLinejoin="round"
       />
-      <circle cx="25" cy="23" r="1.6" fill="#c7d2fe" />
+      <circle cx="25" cy="23" r="2" fill="#f97362" />
     </svg>
   );
 }
@@ -25,7 +25,7 @@ export function LogoMark({ className = 'h-8 w-8' }) {
 function Avatar({ user, you }) {
   return (
     <span
-      className="grid h-8 w-8 place-items-center rounded-full border-2 border-white text-xs font-semibold text-white shadow-sm"
+      className="grid h-8 w-8 place-items-center rounded-full border-2 border-paper text-12 font-semibold text-white shadow-xs"
       style={{ background: user.color }}
       title={you ? `${user.name} (you)` : user.name}
     >
@@ -55,14 +55,14 @@ export default function TopBar({
 
   return (
     <header className="pointer-events-none absolute inset-x-0 top-0 z-30 flex items-start justify-between gap-3 p-3">
-      <div className="pointer-events-auto flex items-center gap-3 rounded-2xl border border-stone-200/80 bg-white/95 py-1.5 pl-1.5 pr-3 shadow-[0_4px_20px_-6px_rgba(28,25,23,0.18)] backdrop-blur">
+      <div className="pointer-events-auto flex items-center gap-3 rounded-card border border-line bg-paper/95 py-1.5 pl-1.5 pr-3 shadow-card backdrop-blur">
         <Link href="/" className="flex items-center gap-2" aria-label="Chalkline home">
           <LogoMark />
-          <span className="font-semibold tracking-tight text-stone-900">Chalkline</span>
+          <span className="hidden font-semibold tracking-tight text-ink sm:inline">Chalkline</span>
         </Link>
-        <span className="h-5 w-px bg-stone-200" aria-hidden="true" />
+        <span className="h-5 w-px bg-line" aria-hidden="true" />
         <span
-          className="flex items-center gap-1.5 text-xs font-medium text-stone-500"
+          className="flex items-center gap-1.5 text-12 font-medium text-ink-muted"
           data-testid="connection-status"
           data-connected={connected}
         >
@@ -81,7 +81,7 @@ export default function TopBar({
             <Avatar key={p.key} user={p.user} you={p.you} />
           ))}
           {extra > 0 && (
-            <span className="grid h-8 w-8 place-items-center rounded-full border-2 border-white bg-stone-200 text-xs font-semibold text-stone-600">
+            <span className="grid h-8 w-8 place-items-center rounded-full border-2 border-paper bg-stone-200 text-12 font-semibold text-ink-soft">
               +{extra}
             </span>
           )}
@@ -93,11 +93,13 @@ export default function TopBar({
           <button
             type="button"
             onClick={onSave}
-            title="Keep this board in My boards"
+            data-tip="Keep this board in My boards"
+            aria-label="Save to my boards"
             data-testid="save-board"
-            className="flex h-10 items-center gap-2 rounded-xl border border-stone-300 bg-white px-3.5 text-sm font-medium text-stone-700 shadow-sm transition hover:bg-stone-50"
+            className="tip tip-below flex h-10 items-center gap-2 rounded-control border border-line bg-paper px-3.5 text-14 font-medium text-ink shadow-xs transition hover:border-stone-300 hover:bg-stone-50"
           >
-            <BookmarkPlus size={17} /> Save to my boards
+            <BookmarkPlus size={17} aria-hidden="true" />
+            <span className="hidden sm:inline">Save to my boards</span>
           </button>
         )}
         <button
@@ -105,19 +107,21 @@ export default function TopBar({
           onClick={onToggleReplay}
           disabled={!canReplay}
           data-testid="replay-toggle"
-          className="flex h-10 items-center gap-2 rounded-xl border border-stone-300 bg-white px-3.5 text-sm font-medium text-stone-700 shadow-sm transition hover:border-stone-400 hover:bg-stone-50 disabled:opacity-40"
+          aria-label={mode === 'live' ? 'Replay' : 'Back to live'}
+          className="flex h-10 items-center gap-2 rounded-control border border-line bg-paper px-3 text-14 font-medium text-ink shadow-xs transition hover:border-stone-300 hover:bg-stone-50 disabled:opacity-40 sm:px-3.5"
         >
           {mode === 'live' ? <History size={17} /> : <Radio size={17} />}
-          {mode === 'live' ? 'Replay' : 'Back to live'}
+          <span className="hidden sm:inline">{mode === 'live' ? 'Replay' : 'Back to live'}</span>
         </button>
         <button
           type="button"
           onClick={onShare}
           data-testid="share"
-          className="flex h-10 items-center gap-2 rounded-xl bg-indigo-600 px-4 text-sm font-semibold text-white shadow-[0_4px_14px_-4px_rgba(79,70,229,0.6)] transition hover:bg-indigo-500"
+          aria-label={copied ? 'Link copied' : 'Share'}
+          className="flex h-10 items-center gap-2 rounded-control bg-primary px-3 text-14 font-semibold sm:px-4 text-white shadow-primary transition hover:bg-primary-hover"
         >
           {copied ? <Check size={17} /> : <Share2 size={17} />}
-          {copied ? 'Link copied' : 'Share'}
+          <span className="hidden sm:inline">{copied ? 'Link copied' : 'Share'}</span>
         </button>
         <AccountButton compact />
       </div>

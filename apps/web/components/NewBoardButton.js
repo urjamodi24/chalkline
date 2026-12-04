@@ -10,7 +10,12 @@ import { createRoom } from '@/lib/rooms';
  * Creates a new room id and opens its board. Signed-in people get the board saved
  * to their account first; guests get a board that exists as soon as someone joins it.
  */
-export default function NewBoardButton() {
+const SIZES = {
+  sm: 'h-10 px-4 text-14',
+  md: 'h-12 px-6 text-16',
+};
+
+export default function NewBoardButton({ label = 'New board', size = 'md', testId = 'new-board' }) {
   const router = useRouter();
   const { status } = useAuth();
   const [busy, setBusy] = useState(false);
@@ -29,10 +34,10 @@ export default function NewBoardButton() {
       type="button"
       onClick={start}
       disabled={busy}
-      data-testid="new-board"
-      className="rounded-xl bg-stone-900 px-5 py-3 font-medium text-white shadow-sm hover:bg-stone-700 disabled:opacity-60"
+      data-testid={testId}
+      className={`inline-flex items-center justify-center gap-2 rounded-control bg-primary font-semibold text-white shadow-primary transition duration-200 ease-out-soft hover:-translate-y-px hover:bg-primary-hover active:translate-y-0 disabled:opacity-60 ${SIZES[size]}`}
     >
-      New board
+      {busy ? 'Opening…' : label}
     </button>
   );
 }

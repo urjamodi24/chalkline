@@ -1,14 +1,279 @@
 @import 'tailwindcss';
 
+/*
+ * ─────────────────────────────────────────────────────────────
+ *  Chalkline design tokens
+ *  Every colour, radius, shadow and type size the app uses lives here.
+ *  Tailwind v4 turns each `--color-*`, `--radius-*`, `--shadow-*` and
+ *  `--text-*` variable into utilities, e.g. `bg-cream`, `text-ink`,
+ *  `rounded-card`, `shadow-card`, `text-display`.
+ * ─────────────────────────────────────────────────────────────
+ */
 @theme {
-  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  /* Type */
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-fraunces), ui-serif, Georgia, serif;
   --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+
+  /* Type scale: 12 / 14 / 16 / 20 / 24 / 32 / 48 / 64 */
+  --text-12: 0.75rem;
+  --text-12--line-height: 1rem;
+  --text-14: 0.875rem;
+  --text-14--line-height: 1.25rem;
+  --text-16: 1rem;
+  --text-16--line-height: 1.5rem;
+  --text-20: 1.25rem;
+  --text-20--line-height: 1.75rem;
+  --text-24: 1.5rem;
+  --text-24--line-height: 2rem;
+  --text-32: 2rem;
+  --text-32--line-height: 2.5rem;
+  --text-48: 3rem;
+  --text-48--line-height: 3.5rem;
+  --text-64: 4rem;
+  --text-64--line-height: 4.5rem;
+
+  /* Neutrals (about 60% of the page) */
+  --color-cream: #faf8f5; /* page background */
+  --color-paper: #ffffff; /* cards, canvas */
+  --color-ink: #1a1b2e; /* headings and body text */
+  --color-ink-soft: #475569; /* secondary text (slate-600), 7.2:1 on cream */
+  --color-ink-muted: #5b6577; /* captions, 5.6:1 on cream */
+  --color-line: #e9e5de; /* 1px borders */
+
+  /* Primary: indigo (about 30%): buttons, links, active states */
+  --color-primary: #4f46e5; /* white text on it: 6.3:1 */
+  --color-primary-hover: #4338ca;
+  --color-primary-tint: #e0e7ff; /* tinted backgrounds, selected pills */
+
+  /* Secondary: warm coral (about 10%): live cursors, the replay play button, streak flames.
+     White on coral is only 2.7:1, so anything on coral uses ink (6.2:1). */
+  --color-coral: #f97362;
+  --color-coral-hover: #f25c49;
+  --color-coral-soft: #ffe4de;
+
+  /* Soft tints, one per feature cluster (always with dark text on top) */
+  --color-mint: #e6f4ea;
+  --color-mint-ink: #1f6b4a;
+  --color-lavender: #ede9fe;
+  --color-lavender-ink: #4338ca;
+  --color-peach: #ffede3;
+  --color-peach-ink: #8a4b1c;
+  --color-sky: #e0f2fe;
+  --color-sky-ink: #1f5788;
+
+  /*
+   * Warm the whole app: Tailwind's grey "stone" scale is re-pointed at the
+   * cream / ink palette, so pages that still use stone-* pick up the new look.
+   */
+  --color-stone-50: #faf8f5;
+  --color-stone-100: #f3f0ea;
+  --color-stone-200: #e9e5de;
+  --color-stone-300: #d8d3ca;
+  --color-stone-400: #a9a7b4;
+  --color-stone-500: #5b6577;
+  --color-stone-600: #475569;
+  --color-stone-700: #33354b;
+  --color-stone-800: #25263b;
+  --color-stone-900: #1a1b2e;
+  --color-stone-950: #11121f;
+
+  /* Radii: 12–16px cards, 999 for pills */
+  --radius-control: 0.75rem; /* 12px buttons, inputs */
+  --radius-card: 1rem; /* 16px cards, panels */
+  --radius-pill: 999px;
+
+  /* Soft shadows tinted with ink, never pure black */
+  --shadow-xs: 0 1px 2px rgb(26 27 46 / 0.06);
+  --shadow-card: 0 1px 2px rgb(26 27 46 / 0.04), 0 8px 24px -12px rgb(26 27 46 / 0.14);
+  --shadow-lift: 0 2px 4px rgb(26 27 46 / 0.04), 0 20px 40px -16px rgb(26 27 46 / 0.22);
+  --shadow-float: 0 12px 40px -10px rgb(26 27 46 / 0.28), 0 2px 6px rgb(26 27 46 / 0.06);
+  --shadow-primary: 0 8px 20px -8px rgb(79 70 229 / 0.55);
+  --shadow-coral: 0 8px 20px -8px rgb(249 115 98 / 0.6);
+
+  /* Motion */
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-cursor-a: cursor-a 7s var(--ease-out-soft) infinite;
+  --animate-cursor-b: cursor-b 9s var(--ease-out-soft) infinite;
+  --animate-thumb-pulse: thumb-pulse 2s ease-out infinite;
+  --animate-shimmer: shimmer 1.4s linear infinite;
+  --animate-draw: draw 6s ease-in-out infinite;
 }
+
+/*
+ * Spacing: Tailwind's step is 4px, so the 8px grid is every even step
+ * (p-2 = 8px, p-4 = 16px, p-6 = 24px, p-8 = 32px, gap-12 = 48px …).
+ */
 
 html,
 body {
-  background: #fbfaf7;
-  color: #1c1917;
+  background: var(--color-cream);
+  color: var(--color-ink);
+}
+
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: 5rem;
+}
+
+/* Visible keyboard focus everywhere, never on mouse clicks */
+:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+::selection {
+  background: var(--color-primary-tint);
+  color: var(--color-ink);
+}
+
+/* Wide-and-tall screens get the vertical tool rail on the board */
+@custom-variant rail (@media (min-width: 768px) and (min-height: 700px));
+
+/* ── Tooltips: put data-tip="Pen (P)" on an element with class `tip` ──
+   `tip-below`, `tip-right` (often `rail:tip-right`) and `tip-end` change the side. */
+@utility tip {
+  position: relative;
+  --tip-hx: -50%;
+  --tip-hy: 4px;
+  --tip-sx: -50%;
+  --tip-sy: 0px;
+  &::after {
+    content: attr(data-tip);
+    position: absolute;
+    left: 50%;
+    bottom: calc(100% + 10px);
+    translate: var(--tip-hx) var(--tip-hy);
+    padding: 4px 8px;
+    border-radius: 8px;
+    background: var(--color-ink);
+    color: white;
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 500;
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+    transition:
+      opacity 120ms ease,
+      translate 120ms ease;
+    z-index: 60;
+  }
+  &:hover::after,
+  &:focus-visible::after {
+    opacity: 1;
+    translate: var(--tip-sx) var(--tip-sy);
+    transition-delay: 300ms;
+  }
+  &[aria-expanded='true']::after {
+    display: none;
+  }
+}
+@utility tip-below {
+  --tip-hy: -4px;
+  &::after {
+    bottom: auto;
+    top: calc(100% + 10px);
+  }
+}
+@utility tip-right {
+  --tip-hx: -4px;
+  --tip-hy: -50%;
+  --tip-sx: 0px;
+  --tip-sy: -50%;
+  &::after {
+    left: calc(100% + 10px);
+    top: 50%;
+    bottom: auto;
+  }
+}
+
+/* Tooltip lined up with the element's right edge, for controls at the screen edge */
+@utility tip-end {
+  --tip-hx: 0px;
+  --tip-sx: 0px;
+  &::after {
+    left: auto;
+    right: 0;
+  }
+}
+
+/* ── Scroll reveal (see components/landing/Reveal.js) ── */
+.reveal {
+  opacity: 0;
+  transform: translateY(16px);
+  transition:
+    opacity 600ms var(--ease-out-soft),
+    transform 600ms var(--ease-out-soft);
+}
+.reveal[data-shown='true'] {
+  opacity: 1;
+  transform: none;
+}
+
+/* ── Replay timeline slider: filled track + pulsing indigo thumb ──
+   Set --progress (e.g. 40%) on the input to fill the track. */
+.replay-range {
+  appearance: none;
+  height: 24px;
+  background: transparent;
+  cursor: pointer;
+}
+.replay-range::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--color-primary) var(--progress, 0%),
+    var(--color-stone-200) var(--progress, 0%)
+  );
+}
+.replay-range::-moz-range-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--color-stone-200);
+}
+.replay-range::-moz-range-progress {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--color-primary);
+}
+.replay-range::-webkit-slider-thumb {
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  margin-top: -6px;
+  border-radius: 999px;
+  border: 3px solid white;
+  background: var(--color-primary);
+  animation: var(--animate-thumb-pulse);
+}
+.replay-range::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  border: 3px solid white;
+  background: var(--color-primary);
+  animation: var(--animate-thumb-pulse);
+}
+.replay-range:focus-visible {
+  outline: none;
+}
+.replay-range:focus-visible::-webkit-slider-thumb {
+  outline: 2px solid var(--color-ink);
+  outline-offset: 2px;
+}
+.replay-range:focus-visible::-moz-range-thumb {
+  outline: 2px solid var(--color-ink);
+  outline-offset: 2px;
+}
+
+/* Dotted board paper */
+.paper-dots {
+  background-color: var(--color-paper);
+  background-image: radial-gradient(rgb(26 27 46 / 0.09) 1px, transparent 1px);
+  background-size: 16px 16px;
 }
 
 @keyframes slideIn {
@@ -19,5 +284,90 @@ body {
   to {
     opacity: 1;
     transform: translateX(0);
+  }
+}
+
+@keyframes cursor-a {
+  0%,
+  100% {
+    transform: translate(0, 0);
+  }
+  30% {
+    transform: translate(64px, 40px);
+  }
+  60% {
+    transform: translate(24px, 88px);
+  }
+}
+@keyframes cursor-b {
+  0%,
+  100% {
+    transform: translate(0, 0);
+  }
+  35% {
+    transform: translate(-72px, -24px);
+  }
+  70% {
+    transform: translate(-32px, 32px);
+  }
+}
+@keyframes thumb-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgb(79 70 229 / 0.45);
+  }
+  100% {
+    box-shadow: 0 0 0 12px rgb(79 70 229 / 0);
+  }
+}
+@keyframes shimmer {
+  from {
+    background-position: -200% 0;
+  }
+  to {
+    background-position: 200% 0;
+  }
+}
+@keyframes draw {
+  0% {
+    stroke-dashoffset: 1;
+  }
+  45%,
+  85% {
+    stroke-dashoffset: 0;
+  }
+  100% {
+    stroke-dashoffset: 1;
+  }
+}
+
+.skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--color-stone-100) 25%,
+    var(--color-stone-200) 50%,
+    var(--color-stone-100) 75%
+  );
+  background-size: 200% 100%;
+  animation: var(--animate-shimmer);
+}
+
+/* Reduced motion: keep everything visible, drop movement */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+  .reveal {
+    opacity: 1;
+    transform: none;
+  }
+  .draw-loop {
+    stroke-dashoffset: 0 !important;
   }
 }

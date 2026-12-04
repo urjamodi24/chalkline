@@ -67,12 +67,15 @@ function ToolButton({ active, label, shortcut, onClick, children, testId, ...res
     <button
       type="button"
       onClick={onClick}
-      title={shortcut ? `${label} (${shortcut})` : label}
+      data-tip={shortcut ? `${label} · ${shortcut}` : label}
       aria-label={label}
+      aria-keyshortcuts={shortcut}
       aria-pressed={active}
       data-testid={testId}
-      className={`relative grid h-11 w-11 place-items-center rounded-xl transition-colors disabled:pointer-events-none disabled:opacity-30 ${
-        active ? 'bg-indigo-600 text-white shadow-sm' : 'text-stone-600 hover:bg-stone-100'
+      className={`tip rail:tip-right relative grid h-11 w-11 place-items-center rounded-control transition-colors duration-150 disabled:pointer-events-none disabled:opacity-30 ${
+        active
+          ? 'bg-primary text-white shadow-primary'
+          : 'text-ink-soft hover:bg-stone-100 hover:text-ink'
       }`}
       {...rest}
     >
@@ -83,20 +86,31 @@ function ToolButton({ active, label, shortcut, onClick, children, testId, ...res
 
 function Cluster({ children, label }) {
   return (
-    <div className="flex items-center gap-0.5" role="group" aria-label={label}>
+    <div className="flex items-center gap-0.5 rail:flex-col" role="group" aria-label={label}>
       {children}
     </div>
   );
 }
 
 function Divider() {
-  return <div className="mx-1.5 h-7 w-px bg-stone-200" aria-hidden="true" />;
-}
-
-function Popover({ children, className = '' }) {
   return (
     <div
-      className={`absolute bottom-full left-1/2 mb-3 -translate-x-1/2 rounded-2xl border border-stone-200 bg-white p-2 shadow-[0_12px_40px_-8px_rgba(28,25,23,0.25)] ${className}`}
+      className="mx-1.5 h-7 w-px bg-line rail:mx-0 rail:my-1.5 rail:h-px rail:w-7"
+      aria-hidden="true"
+    />
+  );
+}
+
+/**
+ * Opens above the bottom bar on small screens (fixed, so the scrolling bar can't clip it)
+ * and beside the button on the left rail.
+ */
+function Popover({ children, className = '', end = false }) {
+  return (
+    <div
+      className={`fixed bottom-24 left-1/2 z-40 max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-card border border-line bg-paper p-2 shadow-float rail:absolute rail:left-full rail:ml-3 rail:max-w-none rail:translate-x-0 ${
+        end ? 'rail:bottom-0' : 'rail:bottom-auto rail:top-0'
+      } ${className}`}
     >
       {children}
     </div>
@@ -164,7 +178,7 @@ function TemplatesButton({ onTemplate }) {
       </ToolButton>
       {open && (
         <Popover className="w-64">
-          <p className="px-2 pb-1 pt-1 text-xs font-medium text-stone-500">Add a template</p>
+          <p className="px-2 pb-1 pt-1 text-12 font-medium text-ink-muted">Add a template</p>
           {TEMPLATES.map((t) => (
             <button
               key={t.id}
@@ -174,10 +188,10 @@ function TemplatesButton({ onTemplate }) {
                 setOpen(false);
               }}
               data-testid={`template-${t.id}`}
-              className="block w-full rounded-xl px-2 py-2 text-left hover:bg-stone-100"
+              className="block w-full rounded-control px-2 py-2 text-left hover:bg-stone-100"
             >
-              <span className="block text-sm font-medium text-stone-900">{t.label}</span>
-              <span className="block text-xs text-stone-500">{t.hint}</span>
+              <span className="block text-14 font-medium text-ink">{t.label}</span>
+              <span className="block text-12 text-ink-muted">{t.hint}</span>
             </button>
           ))}
         </Popover>
@@ -194,11 +208,11 @@ function ColorButton({ color, setColor, width, setWidth }) {
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
-        title="Colour and width"
+        data-tip="Colour and width"
         aria-label="Colour and width"
         aria-expanded={open}
         data-testid="color-button"
-        className="grid h-11 w-11 place-items-center rounded-xl hover:bg-stone-100"
+        className="tip rail:tip-right grid h-11 w-11 place-items-center rounded-control hover:bg-stone-100"
       >
         <span
           className="h-7 w-7 rounded-full shadow-inner ring-2 ring-white ring-offset-1 ring-offset-stone-300"
@@ -206,8 +220,8 @@ function ColorButton({ color, setColor, width, setWidth }) {
         />
       </button>
       {open && (
-        <Popover className="w-56 !left-auto right-0 translate-x-0">
-          <p className="px-1 pb-2 text-xs font-medium text-stone-500">Colour</p>
+        <Popover end className="w-56">
+          <p className="px-1 pb-2 text-12 font-medium text-ink-muted">Colour</p>
           <div className="grid grid-cols-4 gap-2 px-1">
             {INK_COLORS.map((c) => (
               <button
@@ -217,13 +231,13 @@ function ColorButton({ color, setColor, width, setWidth }) {
                 aria-label={`Colour ${c}`}
                 aria-pressed={color === c}
                 className={`h-9 w-9 rounded-full transition-transform hover:scale-110 ${
-                  color === c ? 'ring-2 ring-indigo-600 ring-offset-2' : ''
+                  color === c ? 'ring-2 ring-primary ring-offset-2' : ''
                 }`}
                 style={{ background: c }}
               />
             ))}
           </div>
-          <p className="px-1 pb-2 pt-3 text-xs font-medium text-stone-500">Stroke width</p>
+          <p className="px-1 pb-2 pt-3 text-12 font-medium text-ink-muted">Stroke width</p>
           <div className="flex gap-1 px-1">
             {WIDTHS.map((w) => (
               <button
@@ -233,13 +247,10 @@ function ColorButton({ color, setColor, width, setWidth }) {
                 aria-label={`Width ${w}`}
                 aria-pressed={width === w}
                 className={`grid h-9 flex-1 place-items-center rounded-lg ${
-                  width === w ? 'bg-indigo-50 ring-1 ring-indigo-300' : 'hover:bg-stone-100'
+                  width === w ? 'bg-primary-tint ring-1 ring-primary/30' : 'hover:bg-stone-100'
                 }`}
               >
-                <span
-                  className="rounded-full bg-stone-800"
-                  style={{ width: w + 3, height: w + 3 }}
-                />
+                <span className="rounded-full bg-ink" style={{ width: w + 3, height: w + 3 }} />
               </button>
             ))}
           </div>
@@ -277,7 +288,7 @@ export default function Toolbar({
 
   return (
     <div
-      className={`flex items-center rounded-2xl border border-stone-200/80 bg-white/95 p-1.5 shadow-[0_10px_40px_-10px_rgba(28,25,23,0.3),0_2px_6px_rgba(28,25,23,0.06)] backdrop-blur ${
+      className={`flex max-w-[calc(100vw-2rem)] items-center overflow-x-auto rounded-card border border-line bg-paper/95 p-1.5 shadow-float [scrollbar-width:none] rail:max-w-none rail:flex-col rail:overflow-visible rail:backdrop-blur ${
         disabled ? 'pointer-events-none opacity-40' : ''
       }`}
       role="toolbar"

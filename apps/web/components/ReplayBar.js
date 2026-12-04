@@ -27,7 +27,7 @@ export default function ReplayBar({
   const atEnd = time >= end;
   return (
     <div
-      className="flex w-[min(720px,calc(100vw-2rem))] items-center gap-3 rounded-2xl border border-stone-200 bg-white/95 px-3 py-2 shadow-lg backdrop-blur"
+      className="flex w-[min(760px,calc(100vw-2rem))] items-center gap-3 rounded-card border border-line bg-paper/95 px-3 py-2 shadow-float backdrop-blur"
       data-testid="replay-bar"
     >
       <button
@@ -38,7 +38,7 @@ export default function ReplayBar({
         }}
         aria-label={playing ? 'Pause' : 'Play'}
         data-testid="replay-play"
-        className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-stone-900 text-white"
+        className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-coral text-ink shadow-coral transition hover:bg-coral-hover"
       >
         {playing ? (
           <svg viewBox="0 0 24 24" className="h-4 w-4" fill="currentColor" aria-hidden="true">
@@ -51,7 +51,7 @@ export default function ReplayBar({
           </svg>
         )}
       </button>
-      <span className="w-10 shrink-0 text-right font-mono text-xs tabular-nums text-stone-500">
+      <span className="w-10 shrink-0 text-right font-mono text-12 tabular-nums text-ink-muted">
         {formatTime(time - start)}
       </span>
       <input
@@ -65,20 +65,26 @@ export default function ReplayBar({
           setTime(Number(e.target.value));
         }}
         aria-label="Replay position"
+        aria-valuetext={`${formatTime(time - start)} of ${formatTime(end - start)}`}
         data-testid="replay-scrubber"
-        className="h-1.5 flex-1 cursor-pointer accent-stone-900"
+        className="replay-range min-w-0 flex-1"
+        style={{ '--progress': `${end > start ? ((time - start) / (end - start)) * 100 : 0}%` }}
       />
-      <span className="w-10 shrink-0 font-mono text-xs tabular-nums text-stone-500">
+      <span className="w-10 shrink-0 font-mono text-12 tabular-nums text-ink-muted">
         {formatTime(end - start)}
       </span>
-      <div className="flex shrink-0 rounded-lg bg-stone-100 p-0.5">
+      <div
+        className="hidden shrink-0 rounded-control bg-stone-100 p-0.5 sm:flex"
+        role="group"
+        aria-label="Speed"
+      >
         {SPEEDS.map((s) => (
           <button
             key={s}
             type="button"
             onClick={() => setSpeed(s)}
             aria-pressed={speed === s}
-            className={`rounded-md px-2 py-1 text-xs font-medium ${speed === s ? 'bg-white shadow-sm' : 'text-stone-500'}`}
+            className={`rounded-lg px-2 py-1 text-12 font-semibold transition ${speed === s ? 'bg-paper text-ink shadow-xs' : 'text-ink-muted hover:text-ink'}`}
           >
             {s}x
           </button>
@@ -87,7 +93,7 @@ export default function ReplayBar({
       <button
         type="button"
         onClick={onExit}
-        className="shrink-0 rounded-lg px-2 py-1 text-sm font-medium text-stone-600 hover:bg-stone-100"
+        className="shrink-0 rounded-lg px-2 py-1 text-14 font-medium text-ink-soft hover:bg-stone-100 hover:text-ink"
         data-testid="replay-exit"
       >
         Back to live

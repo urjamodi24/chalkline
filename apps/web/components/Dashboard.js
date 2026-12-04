@@ -208,7 +208,7 @@ export default function Dashboard() {
       <div className="mt-6 grid gap-4 md:grid-cols-3">
         <Card title="Streak" testId="streak-card">
           <div className="flex items-center gap-3">
-            <Flame className={streak ? 'text-orange-500' : 'text-stone-300'} size={40} />
+            <Flame className={streak ? 'text-coral' : 'text-stone-300'} size={40} />
             <div>
               <p className="text-4xl font-semibold text-stone-900" data-testid="streak">
                 {streak} {streak === 1 ? 'day' : 'days'}
