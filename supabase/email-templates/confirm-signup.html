@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Confirm your email</title>
+  <style>
+    .cl-btn:hover { background-color: #4338CA !important; }
+    @media only screen and (max-width: 600px) {
+      .cl-card { padding: 32px 24px !important; }
+    }
+  </style>
+</head>
+<body style="margin:0; padding:0; background-color:#FAF8F5;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#FAF8F5;">
+    <tr>
+      <td align="center" style="padding:40px 16px;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:520px;">
+
+          <!-- Logo -->
+          <tr>
+            <td align="center" style="padding-bottom:24px; font-family:Arial, Helvetica, sans-serif; font-size:22px; font-weight:bold; color:#1A1B2E;">
+              Chalkline<span style="color:#F97362;">.</span>
+            </td>
+          </tr>
+
+          <!-- Card -->
+          <tr>
+            <td class="cl-card" style="background-color:#FFFFFF; border-radius:12px; border-top:4px solid #4F46E5; padding:40px 40px; font-family:Arial, Helvetica, sans-serif;">
+              <h1 style="margin:0 0 16px 0; font-size:24px; line-height:32px; color:#1A1B2E;">Welcome to Chalkline</h1>
+              <p style="margin:0 0 24px 0; font-size:16px; line-height:24px; color:#475569;">
+                Thanks for signing up. Confirm your email address and you're ready to start drawing on your first board.
+              </p>
+
+              <!-- Button -->
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 24px 0;">
+                <tr>
+                  <td align="center" bgcolor="#4F46E5" style="border-radius:8px;">
+                    <a href="{{ .ConfirmationURL }}" class="cl-btn" target="_blank" style="display:inline-block; padding:14px 28px; font-family:Arial, Helvetica, sans-serif; font-size:16px; font-weight:bold; color:#FFFFFF; text-decoration:none; background-color:#4F46E5; border-radius:8px;">
+                      Confirm my email
+                    </a>
+                  </td>
+                </tr>
+              </table>
+
+              <!-- Fallback link -->
+              <p style="margin:0 0 8px 0; font-size:14px; line-height:20px; color:#475569;">
+                Button not working? Copy this link into your browser:
+              </p>
+              <p style="margin:0 0 24px 0; padding:12px; background-color:#E0E7FF; border-radius:6px; font-size:13px; line-height:18px; word-break:break-all;">
+                <a href="{{ .ConfirmationURL }}" style="color:#4338CA; text-decoration:underline;">{{ .ConfirmationURL }}</a>
+              </p>
+
+              <p style="margin:0; font-size:14px; line-height:20px; color:#475569;">
+                Didn't sign up for Chalkline? You can safely ignore this email.
+              </p>
+            </td>
+          </tr>
+
+          <!-- Footer -->
+          <tr>
+            <td align="center" style="padding:24px 16px 0 16px; font-family:Arial, Helvetica, sans-serif; font-size:12px; line-height:18px; color:#475569;">
+              Sent by Chalkline &middot;
+              <a href="https://chalkline-three.vercel.app" style="color:#4F46E5; text-decoration:none;">chalkline-three.vercel.app</a>
+            </td>
+          </tr>
+
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>
