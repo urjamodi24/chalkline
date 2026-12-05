@@ -1,6 +1,8 @@
 import { test, expect } from '@playwright/test';
 import { createClient } from '@supabase/supabase-js';
 import { readFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { SYNC_HTTP, syncStatus } from './helpers.js';
 
 /**
  * Accounts and private boards, against a real Supabase project.
@@ -93,8 +95,9 @@ test.describe('accounts', () => {
     await owner.waitForTimeout(1500);
     await owner.goto('/boards');
     await expect(owner.getByTestId('board-row')).toHaveCount(1);
-    await owner.getByTestId('visibility-toggle').click();
-    await expect(owner.getByTestId('visibility-toggle')).toHaveText(/Private/);
+    await owner.getByTestId('visibility-toggle').selectOption('private');
+    await expect(owner.getByTestId('visibility-toggle')).toHaveValue('private');
+    await owner.waitForTimeout(500);
 
     // Another account with the exact link is turned away by the sync server.
     const stranger = await signedInPage(browser, await makeUser('stranger'));
@@ -121,13 +124,34 @@ test.describe('accounts', () => {
     });
   }
 
+  /** Saves a room to an account the way the app does: through the sync server, with a room key. */
+  async function claim(session, kind, id, key = randomBytes(18).toString('base64url')) {
+    const res = await fetch(`${SYNC_HTTP}/api/claim`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${session.access_token}`,
+        'X-Chalkline-Key': key,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ kind, id, title: '' }),
+    });
+    return res.status;
+  }
+
   test('a journal entry stays hidden from the tutor until the student shares it', async () => {
-    const tutor = asUser(await makeUser('tutor'));
-    const student = asUser(await makeUser('student'));
+    const tutorSession = await makeUser('tutor');
+    const studentSession = await makeUser('student');
+    const tutor = asUser(tutorSession);
+    const student = asUser(studentSession);
+    const { keys } = await syncStatus();
     const deckId = `jr${Date.now().toString(36)}`;
 
-    const deck = await tutor.from('rooms').insert({ id: deckId, kind: 'deck' });
-    expect(deck.error).toBeNull();
+    expect(await claim(tutorSession, 'deck', deckId)).toBe(200);
+    if (keys) {
+      // Rooms can only be saved through the sync server (migration 0004).
+      const direct = await student.from('rooms').insert({ id: `${deckId}x`, kind: 'deck' });
+      expect(direct.error).not.toBeNull();
+    }
 
     const entry = (shared, learned) =>
       student
@@ -163,10 +187,15 @@ test.describe('accounts', () => {
 
     // And a homework result on the tutor's quiz is visible to the tutor.
     const quizId = `qz${Date.now().toString(36)}`;
-    expect((await tutor.from('rooms').insert({ id: quizId, kind: 'quiz' })).error).toBeNull();
-    const result = await student
-      .from('quiz_results')
-      .insert({ quiz_id: quizId, quiz_title: 'Test', score: 3, total: 5, mode: 'homework' });
+    expect(await claim(tutorSession, 'quiz', quizId)).toBe(200);
+    const row = { quiz_id: quizId, quiz_title: 'Test', score: 3, total: 5, mode: 'homework' };
+    if (keys) {
+      // Students cannot write their own score; only the sync server marks and saves it.
+      const forged = await student.from('quiz_results').insert({ ...row, score: 5 });
+      expect(forged.error).not.toBeNull();
+    }
+    const userId = studentSession.user.id;
+    const result = await admin.from('quiz_results').insert({ ...row, user_id: userId });
     expect(result.error).toBeNull();
     const results = await tutor.from('quiz_results').select('score').eq('quiz_id', quizId);
     expect(results.data.map((r) => Number(r.score))).toEqual([3]);

@@ -105,6 +105,60 @@ describe('question schema', () => {
   });
 });
 
+const multi = {
+  id: 'q6',
+  type: 'multi',
+  prompt: 'Which are prime numbers?',
+  options: ['2', '4', '5', '9'],
+  answers: [0, 2],
+};
+const order = {
+  id: 'q7',
+  type: 'order',
+  prompt: 'Smallest to largest',
+  items: ['mouse', 'cat', 'horse'],
+};
+const number = {
+  id: 'q8',
+  type: 'number',
+  prompt: 'Pi to 2 places',
+  answer: 3.14,
+  tolerance: 0.01,
+};
+
+describe('newer question types', () => {
+  it('validates them', () => {
+    for (const q of [multi, order, number]) assert.equal(isValidQuestion(q), true);
+    assert.equal(isValidQuestion({ ...multi, answers: [] }), false);
+    assert.equal(isValidQuestion({ ...multi, answers: [0, 9] }), false);
+    assert.equal(isValidQuestion({ ...multi, answers: [0, 0] }), false);
+    assert.equal(isValidQuestion({ ...order, items: ['a', 'A'] }), false);
+    assert.equal(isValidQuestion({ ...order, items: ['a', ''] }), false);
+    assert.equal(isValidQuestion({ ...number, tolerance: -1 }), false);
+  });
+
+  it('gives part marks for choose-all, and takes them away for wrong picks', () => {
+    assert.deepEqual(gradeQuestion(multi, [2, 0]), { correct: true, score: 1 });
+    assert.deepEqual(gradeQuestion(multi, [0]), { correct: false, score: 0.5 });
+    assert.deepEqual(gradeQuestion(multi, [0, 1]), { correct: false, score: 0 });
+    assert.deepEqual(gradeQuestion(multi, [0, 1, 2, 3]), { correct: false, score: 0 });
+    assert.deepEqual(gradeQuestion(multi, 'x'), { correct: false, score: 0 });
+  });
+
+  it('marks order per item in place', () => {
+    assert.deepEqual(gradeQuestion(order, ['Mouse', 'cat', 'horse']), { correct: true, score: 1 });
+    assert.equal(gradeQuestion(order, ['mouse', 'horse', 'cat']).score, 1 / 3);
+  });
+
+  it('accepts numbers within the tolerance, with a decimal comma', () => {
+    assert.equal(gradeQuestion(number, 3.14).correct, true);
+    assert.equal(gradeQuestion(number, '3,15').correct, true);
+    assert.equal(gradeQuestion(number, 3.16).correct, false);
+    assert.equal(gradeQuestion(number, 'pi').correct, false);
+    assert.equal(gradeQuestion({ ...number, tolerance: 0 }, '3.14').correct, true);
+  });
+});
+
 describe('game helpers', () => {
   it('shuffles without losing items', () => {
     const out = shuffle([1, 2, 3, 4, 5], seeded(3));

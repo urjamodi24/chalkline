@@ -143,6 +143,20 @@ describe('updates', () => {
     );
   });
 
+  it('keeps a group id, and an empty group in an update ungroups', () => {
+    const events = [pen('a', 10, { group: 'g1' }), pen('b', 20, { group: 'g1' })];
+    assert.equal(isValidEvent(events[0]), true);
+    assert.deepEqual(
+      boardAt(events).map((s) => s.group),
+      ['g1', 'g1'],
+    );
+    const ungrouped = boardAt([...events, update('u', 30, ['a', 'b'], { group: '' })]);
+    assert.deepEqual(
+      ungrouped.map((s) => 'group' in s),
+      [false, false],
+    );
+  });
+
   it('ignores updates to erased marks', () => {
     const events = [pen('a', 10), erase('e', 20, ['a']), update('u', 30, ['a'], { width: 9 })];
     assert.deepEqual(boardAt(events), []);

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Flame, Lock, Share2, Target, Trophy } from 'lucide-react';
+import { Flame, LayoutTemplate, Lock, Share2, Target, Trophy } from 'lucide-react';
 import {
   currentStreak,
   goalProgress,
@@ -14,6 +14,7 @@ import { useAuth } from '@/lib/auth';
 import { useActivity, useGoal } from '@/lib/activity';
 import { useNow } from '@/lib/useNow';
 import { listMyResults } from '@/lib/results';
+import PageLoader from './Loader';
 import { listMyEntries, listSharedWithMe, listStudentResults, setShared } from '@/lib/journal';
 
 function Card({ title, children, className = '', testId }) {
@@ -205,6 +206,18 @@ export default function Dashboard() {
         )}
       </p>
 
+      <Link
+        href="/templates"
+        data-testid="dashboard-templates"
+        className="mt-4 flex items-center gap-3 rounded-2xl border border-indigo-100 bg-indigo-50/60 px-4 py-3 text-sm text-indigo-900 hover:border-indigo-300"
+      >
+        <LayoutTemplate size={18} className="shrink-0 text-indigo-600" />
+        <span>
+          <b>Need something to study?</b> Open a ready-made quiz, flashcard deck or board from the
+          templates, or copy one to make your own.
+        </span>
+      </Link>
+
       <div className="mt-6 grid gap-4 md:grid-cols-3">
         <Card title="Streak" testId="streak-card">
           <div className="flex items-center gap-3">
@@ -278,7 +291,7 @@ export default function Dashboard() {
       <div className="mt-4 grid gap-4 md:grid-cols-2">
         <Card title="Quiz scores" testId="results-card">
           {results === null ? (
-            <p className="text-sm text-stone-400">Loading…</p>
+            <PageLoader label="Loading…" className="py-6" />
           ) : results.length === 0 ? (
             <p className="text-sm text-stone-500">No quizzes taken yet.</p>
           ) : (
@@ -303,7 +316,7 @@ export default function Dashboard() {
 
         <Card title="Journal" testId="journal-card">
           {entries === null ? (
-            <p className="text-sm text-stone-400">Loading…</p>
+            <PageLoader label="Loading…" className="py-6" />
           ) : entries.length === 0 ? (
             <p className="text-sm text-stone-500">
               After a study session, write a few lines about how it went. Entries are private unless

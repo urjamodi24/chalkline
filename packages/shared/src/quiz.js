@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isImage } from './images.js';
 
 /**
  * Quiz questions and auto-grading. Pure functions, shared by the quiz builder,
@@ -9,17 +10,42 @@ import { z } from 'zod';
  * - truefalse                       answer = true | false
  * - gap:   type the missing words   answer = text, plus optional other accepted answers
  * - match: pair left items with right items; the right order is the order they were written
+ * - multi: pick every right option   answers = indexes of the right options
+ * - order: put items in order        items = the items in the right order
+ * - number: type a number            answer = the number, tolerance = how far off still counts
  */
 
-export const QUESTION_TYPES = /** @type {const} */ (['mcq', 'truefalse', 'gap', 'match']);
+export const QUESTION_TYPES = /** @type {const} */ ([
+  'mcq',
+  'truefalse',
+  'gap',
+  'match',
+  'multi',
+  'order',
+  'number',
+]);
 
-const base = { id: z.string().min(1), prompt: z.string().max(500) };
+/** A picture on a question or an option (see images.js). */
+export const imageSchema = z.custom((v) => isImage(v), 'not a usable picture');
+
+/** Option text, or { text, image } once the option has a picture. */
+const option = z.union([
+  z.string().max(200),
+  z.object({ text: z.string().max(200), image: imageSchema.optional() }),
+]);
+
+const base = {
+  id: z.string().min(1),
+  prompt: z.string().max(500),
+  /** Optional picture shown with the question. */
+  image: imageSchema.optional(),
+};
 
 export const questionSchema = z.discriminatedUnion('type', [
   z.object({
     ...base,
     type: z.literal('mcq'),
-    options: z.array(z.string().max(200)).min(2).max(6),
+    options: z.array(option).min(2).max(6),
     answer: z.number().int().min(0),
   }),
   z.object({ ...base, type: z.literal('truefalse'), answer: z.boolean() }),
@@ -37,6 +63,23 @@ export const questionSchema = z.discriminatedUnion('type', [
       .min(2)
       .max(8),
   }),
+  z.object({
+    ...base,
+    type: z.literal('multi'),
+    options: z.array(option).min(2).max(8),
+    answers: z.array(z.number().int().min(0)).min(1),
+  }),
+  z.object({
+    ...base,
+    type: z.literal('order'),
+    items: z.array(z.string().min(1).max(200)).min(2).max(8),
+  }),
+  z.object({
+    ...base,
+    type: z.literal('number'),
+    answer: z.number(),
+    tolerance: z.number().min(0).default(0),
+  }),
 ]);
 
 /** @typedef {z.infer<typeof questionSchema>} Question */
@@ -44,7 +87,25 @@ export const questionSchema = z.discriminatedUnion('type', [
 /** True when a question is complete enough to be asked. */
 export function isValidQuestion(q) {
   if (!questionSchema.safeParse(q).success) return false;
-  return q.type !== 'mcq' || q.answer < q.options.length;
+  if (q.type === 'mcq') return q.answer < q.options.length;
+  if (q.type === 'multi') {
+    return (
+      new Set(q.answers).size === q.answers.length && q.answers.every((a) => a < q.options.length)
+    );
+  }
+  // Students answer with the items' text, so each item must be different.
+  if (q.type === 'order') return new Set(q.items.map((t) => normalize(t))).size === q.items.length;
+  return true;
+}
+
+/**
+ * Reads a typed number, accepting a decimal comma ("2,5"). NaN when it is not a number.
+ * @param {any} value
+ */
+export function readNumber(value) {
+  if (typeof value === 'number') return value;
+  if (typeof value !== 'string' || !value.trim()) return NaN;
+  return Number(value.trim().replace(',', '.'));
 }
 
 /**
@@ -70,6 +131,10 @@ export function normalize(text, { ignoreCase = true, ignoreAccents = false } = {
  * - gap: response is the typed text
  * - match: response maps each left index to the chosen right index, e.g. { 0: 2, 1: 0, 2: 1 };
  *   each correct pair earns part of the point
+ * - multi: response is the chosen indexes; each right pick earns part of the point and each
+ *   wrong pick takes part away (never below 0)
+ * - order: response is the items' text in the chosen order; part of the point per item in place
+ * - number: response is the number (or typed text); right within the tolerance
  * @param {Question} q
  * @param {any} response
  * @param {{ ignoreCase?: boolean, ignoreAccents?: boolean }} [opts]
@@ -94,9 +159,36 @@ export function gradeQuestion(q, response, opts = {}) {
       const right = q.pairs.filter((_, i) => Number(response[i]) === i).length;
       return { correct: right === q.pairs.length, score: right / q.pairs.length };
     }
+    case 'multi':
+      return gradeMulti(q, response);
+    case 'order':
+      return gradeOrder(q, response, opts);
+    case 'number': {
+      const given = readNumber(response);
+      const correct =
+        Number.isFinite(given) && Math.abs(given - q.answer) <= (q.tolerance || 0) + 1e-9;
+      return { correct, score: correct ? 1 : 0 };
+    }
     default:
       return { correct: false, score: 0 };
   }
+}
+
+function gradeMulti(q, response) {
+  if (!Array.isArray(response)) return { correct: false, score: 0 };
+  const picked = new Set(response);
+  const right = q.answers.filter((a) => picked.has(a)).length;
+  const wrong = [...picked].filter((p) => !q.answers.includes(p)).length;
+  const correct = right === q.answers.length && wrong === 0;
+  return { correct, score: Math.max(0, (right - wrong) / q.answers.length) };
+}
+
+function gradeOrder(q, response, opts) {
+  if (!Array.isArray(response)) return { correct: false, score: 0 };
+  const inPlace = q.items.filter(
+    (item, i) => normalize(response[i], opts) === normalize(item, opts),
+  ).length;
+  return { correct: inPlace === q.items.length, score: inPlace / q.items.length };
 }
 
 /**

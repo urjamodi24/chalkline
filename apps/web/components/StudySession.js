@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, PartyPopper, RotateCcw } from 'lucide-react';
 import { dueQueue, newCardState, previewLabel, review } from '@chalkline/shared';
@@ -9,7 +9,10 @@ import { useProgress } from '@/lib/progress';
 import { useNow } from '@/lib/useNow';
 import { useActivity } from '@/lib/activity';
 import JournalForm from './JournalForm';
+import PageLoader from './Loader';
 import PrivateNotice from './PrivateNotice';
+import Picture from './Picture';
+import ThemeScope from './theme/ThemeScope';
 
 const BUTTONS = [
   {
@@ -53,7 +56,7 @@ function formatDue(ms) {
  * Grades update the card's SM-2 state; "Again" puts the card back into this session.
  */
 export default function StudySession({ deckId }) {
-  const { denied, ready, title, cards } = useDeck(deckId);
+  const { denied, invalid, ready, title, cards, theme } = useDeck(deckId);
   const [progress, setProgress] = useProgress(deckId);
   const [queue, setQueue] = useState(null); // card ids still to show this session
   const [revealed, setRevealed] = useState(false);
@@ -69,7 +72,13 @@ export default function StudySession({ deckId }) {
     setQueue(dueQueue(cards, progress, now));
   }
 
-  const card = queue?.length ? cards.find((c) => c.id === queue[0]) : null;
+  // Cards someone deleted while you study simply drop out of the queue.
+  const cardIds = useMemo(() => new Set(cards.map((c) => c.id)), [cards]);
+  const remaining = useMemo(
+    () => (queue ? queue.filter((id) => cardIds.has(id)) : null),
+    [queue, cardIds],
+  );
+  const card = remaining?.length ? cards.find((c) => c.id === remaining[0]) : null;
   const state = card ? progress?.[card.id] || newCardState() : null;
 
   const grade = useCallback(
@@ -81,13 +90,13 @@ export default function StudySession({ deckId }) {
       lastActionRef.current = at;
       record(1, Math.min(120, since));
       setProgress({ ...progress, [card.id]: next });
-      const rest = queue.slice(1);
+      const rest = remaining.slice(1);
       if (g === 'again') rest.splice(Math.min(AGAIN_GAP, rest.length), 0, card.id);
       setQueue(rest);
       setRevealed(false);
       setReviewed((n) => n + 1);
     },
-    [card, revealed, state, progress, setProgress, queue, record],
+    [card, revealed, state, progress, setProgress, remaining, record],
   );
 
   // Space or Enter reveals; 1 to 4 grade.
@@ -106,7 +115,8 @@ export default function StudySession({ deckId }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [card, revealed, grade]);
 
-  const total = reviewed + (queue?.length || 0);
+  const total = reviewed + (remaining?.length || 0);
+  if (invalid) return <PrivateNotice what="deck" reason="invalid" />;
   if (denied) return <PrivateNotice what="deck" />;
   const nextDue =
     progress && cards.length
@@ -114,108 +124,118 @@ export default function StudySession({ deckId }) {
       : Infinity;
 
   return (
-    <main className="mx-auto flex min-h-[calc(100dvh-5rem)] w-full max-w-2xl flex-col px-6 pb-10">
-      <div className="flex items-center justify-between gap-3">
-        <Link
-          href={`/d/${deckId}`}
-          className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm font-medium text-stone-600 hover:bg-stone-100"
-        >
-          <ArrowLeft size={16} /> {title || 'Deck'}
-        </Link>
-        {queue && (
-          <span className="font-mono text-xs tabular-nums text-stone-500" data-testid="remaining">
-            {queue.length} left
-          </span>
-        )}
-      </div>
-      <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-stone-200">
-        <div
-          className="h-full rounded-full bg-indigo-500 transition-all"
-          style={{ width: total ? `${(reviewed / total) * 100}%` : '0%' }}
-        />
-      </div>
-
-      {!ready || queue === null ? (
-        <p className="mt-20 text-center text-stone-500">
-          {ready && cards.length === 0 ? 'This deck has no cards yet.' : 'Loading the deck…'}
-        </p>
-      ) : !card ? (
-        <div className="mt-16 text-center" data-testid="session-done">
-          <PartyPopper className="mx-auto text-indigo-500" size={40} />
-          <h1 className="mt-4 text-2xl font-semibold text-stone-900">
-            {reviewed ? 'Session complete' : 'Nothing due right now'}
-          </h1>
-          <p className="mt-2 text-stone-600">
-            {reviewed ? `You reviewed ${reviewed} ${reviewed === 1 ? 'card' : 'cards'}. ` : ''}
-            {Number.isFinite(nextDue) ? `Next review ${formatDue(nextDue)}.` : ''}
-          </p>
-          <button
-            type="button"
-            onClick={() => {
-              setQueue(null);
-              setReviewed(0);
-            }}
-            className="mx-auto mt-6 flex items-center gap-2 rounded-xl border border-stone-300 bg-white px-4 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50"
+    <ThemeScope theme={theme} className="min-h-[calc(100dvh-4rem)]" data-testid="theme-scope">
+      <main className="mx-auto flex min-h-[calc(100dvh-5rem)] w-full max-w-2xl flex-col px-6 pb-10">
+        <div className="flex items-center justify-between gap-3">
+          <Link
+            href={`/d/${deckId}`}
+            className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm font-medium text-stone-600 hover:bg-stone-100"
           >
-            <RotateCcw size={16} /> Check again
-          </button>
-          {reviewed > 0 && (
-            <div className="mt-8">
-              <JournalForm roomId={deckId} />
-            </div>
+            <ArrowLeft size={16} /> {title || 'Deck'}
+          </Link>
+          {remaining && (
+            <span className="font-mono text-xs tabular-nums text-stone-500" data-testid="remaining">
+              {remaining.length} left
+            </span>
           )}
         </div>
-      ) : (
-        <>
-          <button
-            type="button"
-            onClick={() => setRevealed(true)}
-            disabled={revealed}
-            data-testid="flashcard"
-            className="mt-8 flex min-h-72 flex-1 flex-col items-center justify-center rounded-3xl border border-stone-200 bg-white p-8 text-center shadow-[0_12px_40px_-12px_rgba(28,25,23,0.25)]"
-          >
-            <span
-              className="whitespace-pre-wrap text-3xl font-semibold text-stone-900"
-              data-testid="card-front"
-            >
-              {card.front}
-            </span>
-            {revealed ? (
-              <>
-                <span className="my-6 h-px w-24 bg-stone-200" />
-                <span
-                  className="whitespace-pre-wrap text-2xl text-stone-700"
-                  data-testid="card-back"
-                >
-                  {card.back}
-                </span>
-              </>
-            ) : (
-              <span className="mt-8 text-sm text-stone-400">
-                Click or press Space to show the answer
-              </span>
-            )}
-          </button>
+        <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-stone-200">
+          <div
+            className="h-full rounded-full bg-indigo-500 transition-all"
+            style={{ width: total ? `${(reviewed / total) * 100}%` : '0%' }}
+          />
+        </div>
 
-          <div className="mt-6 grid grid-cols-4 gap-2">
-            {BUTTONS.map((b) => (
-              <button
-                key={b.grade}
-                type="button"
-                onClick={() => grade(b.grade)}
-                disabled={!revealed}
-                data-testid={`grade-${b.grade}`}
-                className={`rounded-2xl border px-2 py-3 font-semibold transition disabled:opacity-30 ${b.tone}`}
-              >
-                <span className="block">{b.label}</span>
-                <span className="block text-xs font-normal opacity-70">
-                  {previewLabel(state, b.grade)} · {b.key}
-                </span>
-              </button>
-            ))}
+        {ready && queue === null && cards.length === 0 ? (
+          <p className="mt-20 text-center text-stone-500">This deck has no cards yet.</p>
+        ) : !ready || queue === null ? (
+          <PageLoader label="Loading the deck…" className="min-h-[50vh]" />
+        ) : !card ? (
+          <div className="mt-16 text-center" data-testid="session-done">
+            <PartyPopper className="mx-auto text-indigo-500" size={40} />
+            <h1 className="mt-4 text-2xl font-semibold text-stone-900">
+              {reviewed ? 'Session complete' : 'Nothing due right now'}
+            </h1>
+            <p className="mt-2 text-stone-600">
+              {reviewed ? `You reviewed ${reviewed} ${reviewed === 1 ? 'card' : 'cards'}. ` : ''}
+              {Number.isFinite(nextDue) ? `Next review ${formatDue(nextDue)}.` : ''}
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setQueue(null);
+                setReviewed(0);
+              }}
+              className="mx-auto mt-6 flex items-center gap-2 rounded-xl border border-stone-300 bg-white px-4 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50"
+            >
+              <RotateCcw size={16} /> Check again
+            </button>
+            {reviewed > 0 && (
+              <div className="mt-8">
+                <JournalForm roomId={deckId} />
+              </div>
+            )}
           </div>
-        </>
-      )}
-    </main>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={() => setRevealed(true)}
+              disabled={revealed}
+              data-testid="flashcard"
+              className="mt-8 flex min-h-72 flex-1 flex-col items-center justify-center rounded-3xl cl-face-front border border-stone-200 bg-white p-8 text-center shadow-[0_12px_40px_-12px_rgba(28,25,23,0.25)]"
+            >
+              <Picture image={card.frontImage} className="mb-4 max-h-56 max-w-full rounded-xl" />
+              <span
+                className="whitespace-pre-wrap text-3xl font-semibold text-stone-900"
+                data-testid="card-front"
+              >
+                {card.front}
+              </span>
+              {revealed ? (
+                <>
+                  <span className="my-6 h-px w-24 bg-stone-200" />
+                  {/* With a theme, the back has its own background (cl-face-back). */}
+                  <span className="cl-face-back cl-face-panel flex flex-col items-center">
+                    <Picture
+                      image={card.backImage}
+                      className="mb-4 max-h-56 max-w-full rounded-xl"
+                    />
+                    <span
+                      className="whitespace-pre-wrap text-2xl text-stone-700"
+                      data-testid="card-back"
+                    >
+                      {card.back}
+                    </span>
+                  </span>
+                </>
+              ) : (
+                <span className="mt-8 text-sm text-stone-400">
+                  Click or press Space to show the answer
+                </span>
+              )}
+            </button>
+
+            <div className="mt-6 grid grid-cols-4 gap-2">
+              {BUTTONS.map((b) => (
+                <button
+                  key={b.grade}
+                  type="button"
+                  onClick={() => grade(b.grade)}
+                  disabled={!revealed}
+                  data-testid={`grade-${b.grade}`}
+                  className={`rounded-2xl border px-2 py-3 font-semibold transition disabled:opacity-30 ${b.tone}`}
+                >
+                  <span className="block">{b.label}</span>
+                  <span className="block text-xs font-normal opacity-70">
+                    {previewLabel(state, b.grade)} · {b.key}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+      </main>
+    </ThemeScope>
   );
 }

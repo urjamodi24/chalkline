@@ -2,10 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import * as Y from 'yjs';
-import { WebsocketProvider } from 'y-websocket';
 import { isValidQuestion, randomId } from '@chalkline/shared';
-import { SYNC_URL } from './useRoom';
-import { accessToken, useAuth } from './auth';
+import { createProvider } from './syncApi';
+import { useAuth } from './auth';
 
 /** A new question of each type, ready to edit. */
 export function blankQuestion(type) {
@@ -27,15 +26,22 @@ export function blankQuestion(type) {
           ['', ''],
         ],
       };
+    case 'multi':
+      return { id, type, prompt: '', options: ['', '', ''], answers: [] };
+    case 'order':
+      return { id, type, prompt: 'Put these in order', items: ['', '', ''] };
+    case 'number':
+      return { id, type, prompt: '', answer: null, tolerance: 0 };
     default:
       throw new Error(`unknown question type ${type}`);
   }
 }
 
 /**
- * A quiz, shared by link and edited live, like a deck.
+ * A quiz, edited live by the person who made it (and its owner, once saved to an account).
+ * Students never open this document: they get questions without answers from the quiz API.
  * Its Yjs document lives in the sync room `quiz-<id>`:
- * - `meta`: title, ignoreCase, ignoreAccents, dueAt (ms, for homework)
+ * - `meta`: title, ignoreCase, ignoreAccents, dueAt (ms, for homework), theme (lib/theme.js)
  * - `questions`: question id -> { ...question, order }
  * @param {string} quizId
  */
@@ -45,6 +51,7 @@ export function useQuiz(quizId) {
   const [questionMap, setQuestionMap] = useState({});
   const [synced, setSynced] = useState(false);
   const [denied, setDenied] = useState(false);
+  const [invalid, setInvalid] = useState(false);
   const { status } = useAuth();
   const authReady = status !== 'loading';
 
@@ -53,19 +60,17 @@ export function useQuiz(quizId) {
     const doc = new Y.Doc();
     const metaMap = doc.getMap('meta');
     const questions = doc.getMap('questions');
-    const provider = new WebsocketProvider(SYNC_URL, `quiz-${quizId}`, doc, {
-      params: {
-        get token() {
-          return accessToken() || '';
-        },
-      },
-    });
+    const provider = createProvider(`quiz-${quizId}`, doc);
     const onMeta = () => setMeta(metaMap.toJSON());
     const onQuestions = () => setQuestionMap(questions.toJSON());
     metaMap.observe(onMeta);
     questions.observe(onQuestions);
     provider.on('sync', (s) => setSynced(s));
-    provider.on('closed', ({ code }) => code === 4403 && setDenied(true));
+    // 4403: only the person who made the quiz (or its owner) may open it. 4400: bad link.
+    provider.on('closed', ({ code }) => {
+      if (code === 4403) setDenied(true);
+      if (code === 4400) setInvalid(true);
+    });
     onMeta();
     onQuestions();
     // The quiz is created by this effect, so this is where render learns about it.
@@ -127,10 +132,29 @@ export function useQuiz(quizId) {
     [quiz, allQuestions],
   );
 
+  /** Fills the quiz from a template in one change (see lib/templateSeed.js). */
+  const fillFromTemplate = useCallback(
+    (template, newQuestions) => {
+      if (!quiz) return;
+      quiz.doc.transact(() => {
+        quiz.metaMap.set('title', template.title);
+        quiz.metaMap.set('fromTemplate', template.id);
+        if (template.theme) quiz.metaMap.set('theme', template.theme);
+        quiz.metaMap.set('ignoreCase', template.content.settings.ignoreCase);
+        quiz.metaMap.set('ignoreAccents', template.content.settings.ignoreAccents);
+        for (const q of newQuestions) quiz.questions.set(q.id, q);
+      });
+    },
+    [quiz],
+  );
+
   return {
     ready: !!quiz && synced,
+    fillFromTemplate,
     denied,
+    invalid,
     title: meta.title || '',
+    theme: meta.theme || null,
     settings: {
       ignoreCase: meta.ignoreCase ?? true,
       ignoreAccents: meta.ignoreAccents ?? false,

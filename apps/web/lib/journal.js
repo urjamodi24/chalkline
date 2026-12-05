@@ -1,6 +1,7 @@
 'use client';
 
 import { supabase } from './supabase';
+import { readJson, scopedKey, writeJson } from './localStore';
 
 /**
  * Study journal entries. Private by default. A signed-in student can share an entry,
@@ -8,15 +9,9 @@ import { supabase } from './supabase';
  * row level security enforces that. Guests keep entries in this browser only.
  */
 
-const LOCAL = 'chalkline:journal';
-
-function readLocal() {
-  try {
-    return JSON.parse(localStorage.getItem(LOCAL) || '[]');
-  } catch {
-    return [];
-  }
-}
+/** Guests' entries, kept in this browser until they sign in (then moved to the account). */
+const LOCAL = scopedKey('journal', null);
+const readLocal = () => readJson(LOCAL, []);
 
 const fromRow = (r) => ({
   id: r.id,
@@ -48,7 +43,7 @@ export async function addEntry(entry, userId) {
   }
   const list = readLocal();
   list.unshift({ ...entry, shared: false, id: crypto.randomUUID(), createdAt: Date.now() });
-  localStorage.setItem(LOCAL, JSON.stringify(list.slice(0, 200)));
+  writeJson(LOCAL, list.slice(0, 200));
   return null;
 }
 
@@ -62,6 +57,7 @@ export async function listMyEntries(userId) {
       .order('created_at', { ascending: false })
       .limit(50);
     if (!error) return data.map(fromRow);
+    return [];
   }
   return readLocal();
 }

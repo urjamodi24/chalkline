@@ -12,8 +12,9 @@
     "build": "npm run build --workspace apps/web",
     "start": "npm run start --workspace apps/web",
     "lint": "npm run lint --workspace apps/web",
-    "test": "node --test \"packages/**/*.test.js\"",
+    "test": "node --test \"packages/**/*.test.js\" \"apps/sync/src/*.test.js\" \"apps/web/lib/**/*.test.js\"",
     "test:e2e": "playwright test",
+    "cleanup:test-rooms": "node scripts/cleanup-test-rooms.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "postinstall": "node scripts/postinstall.mjs"

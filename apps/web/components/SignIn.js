@@ -4,11 +4,22 @@ import { useState } from 'react';
 import { Mail } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 
-/** Only same-site paths are allowed as the page to return to after signing in. */
+/**
+ * Only same-site paths are allowed as the page to return to after signing in.
+ * The path is resolved the way the browser would resolve it, because browsers treat
+ * "/\evil.com" and "/<tab>/evil.com" like "//evil.com", a different site.
+ */
 export function safeNext(next) {
-  return typeof next === 'string' && next.startsWith('/') && !next.startsWith('//')
-    ? next
-    : '/boards';
+  const fallback = '/boards';
+  if (typeof next !== 'string' || !next.startsWith('/')) return fallback;
+  const base = 'https://chalkline.invalid';
+  try {
+    const url = new URL(next, base);
+    if (url.origin !== base) return fallback;
+    return `${url.pathname}${url.search}${url.hash}`;
+  } catch {
+    return fallback;
+  }
 }
 
 function GoogleMark() {

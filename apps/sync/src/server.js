@@ -1,15 +1,20 @@
 /**
  * Chalkline sync server.
  *
- * Each board is a Yjs document. Browsers connect over a WebSocket at
- * ws://host/<roomId> and speak the standard y-websocket protocol:
+ * Each board, deck and quiz is a Yjs document. Browsers connect over a WebSocket at
+ * ws://host/<room> and speak the standard y-websocket protocol:
  *   - sync messages carry document updates (the strokes),
  *   - awareness messages carry who is here and where their cursor is.
  * The server keeps one document per room in memory, forwards updates to everyone
  * else in the room, and saves each document so a board survives restarts:
  * to Supabase when SUPABASE_URL and SUPABASE_SECRET_KEY are set, otherwise to disk.
- * With Supabase, private rooms only accept people who send a valid sign-in token
- * (?token=...) and are the owner or a member.
+ *
+ * It also runs live quizzes (ws://host/live/<quiz id>, see live.js) and a small HTTP API:
+ *   GET  /api/quiz/<id>          a quiz's questions without the answers
+ *   POST /api/quiz/<id>/submit   marks homework, saves the result for signed-in students
+ *   POST /api/claim              saves a room to the signed-in person's account
+ *
+ * Who may open or change what is decided in access.js; credentials are in keys.js.
  */
 import http from 'node:http';
 import { WebSocketServer } from 'ws';
@@ -19,17 +24,69 @@ import * as awarenessProtocol from 'y-protocols/awareness';
 import * as encoding from 'lib0/encoding';
 import * as decoding from 'lib0/decoding';
 import { createFileStore } from './store.js';
-import { adminClient, checkAccess, createSupabaseStore } from './supabase.js';
+import {
+  adminClient,
+  createSupabaseStore,
+  findRoom,
+  homeworkResult,
+  insertResult,
+  insertRoom,
+  membersOf,
+  userFromToken,
+} from './supabase.js';
+import { decideAccess, roomIdFor, roomKind } from './access.js';
+import {
+  PROTOCOL,
+  clientIp,
+  credentialsFromHeaders,
+  credentialsFromProtocols,
+  hashKey,
+  keyMatches,
+} from './keys.js';
+import { cleanResponses, gradeQuiz, publicQuestion, readQuiz, rightAnswer } from './grading.js';
+import { createLiveHub } from './live.js';
 
 const MESSAGE_SYNC = 0;
 const MESSAGE_AWARENESS = 1;
+/** Chalkline's own message: tells the browser whether it may change the room (1 = view only). */
+const MESSAGE_ACCESS = 10;
+
+function accessMessage(readOnly) {
+  const encoder = encoding.createEncoder();
+  encoding.writeVarUint(encoder, MESSAGE_ACCESS);
+  encoding.writeVarUint(encoder, readOnly ? 1 : 0);
+  return encoding.toUint8Array(encoder);
+}
 
 const PORT = Number(process.env.PORT || 1234);
+const MAX_MESSAGE = 2 * 1024 * 1024; // bytes per WebSocket message
+const MAX_BODY = 256 * 1024; // bytes per HTTP request body
+const MAX_CONNS_PER_IP = 50;
+const MAX_REQUESTS_PER_MINUTE = 120;
+const RECHECK_MS = 30_000; // how often open connections are checked against sharing changes
+
 const db = adminClient();
 const store = db
   ? createSupabaseStore(db)
   : createFileStore(process.env.DATA_DIR || new URL('../data', import.meta.url));
 console.log(db ? 'Saving rooms to Supabase' : 'Saving rooms to disk (Supabase not configured)');
+
+process.on('unhandledRejection', (err) => console.error('unhandled rejection', err));
+
+/** Room names come from the URL, so keep them to a safe set of characters. */
+export function roomNameFromUrl(url = '/') {
+  let name;
+  try {
+    name = decodeURIComponent(url.split('?')[0].replace(/^\/+/, ''));
+  } catch {
+    return null;
+  }
+  return /^[a-zA-Z0-9_-]{1,64}$/.test(name) ? name : null;
+}
+
+const validId = (id) => typeof id === 'string' && /^[a-zA-Z0-9_-]{1,59}$/.test(id);
+
+// ---------- Rooms ----------
 
 /**
  * @typedef {object} Room
@@ -42,12 +99,8 @@ console.log(db ? 'Saving rooms to Supabase' : 'Saving rooms to disk (Supabase no
 
 /** @type {Map<string, Room>} */
 const rooms = new Map();
-
-/** Room ids come from the URL, so keep them to a safe set of characters. */
-export function roomNameFromUrl(url = '/') {
-  const name = decodeURIComponent(url.split('?')[0].replace(/^\/+/, ''));
-  return /^[a-zA-Z0-9_-]{1,64}$/.test(name) ? name : null;
-}
+/** What each socket may do: { userId, isCreator, readOnly }. */
+const connInfo = new WeakMap();
 
 /** @param {string} name */
 function getRoom(name) {
@@ -63,6 +116,16 @@ function getRoom(name) {
   // Load the saved board before anyone syncs.
   room.ready = store.load(name).then((saved) => {
     if (saved) Y.applyUpdate(doc, saved, 'store');
+  });
+  // If loading fails, forget this room so the next visitor tries again, and never
+  // save the empty document over the real one.
+  const failed = room;
+  room.ready.catch((err) => {
+    console.error(`[${name}] could not load`, err.message);
+    if (rooms.get(name) === failed) rooms.delete(name);
+    for (const conn of failed.conns.keys()) conn.close(1011, 'could not load');
+    failed.conns.clear();
+    failed.doc.destroy();
   });
 
   // Forward every document change to everyone in the room, and save it.
@@ -94,6 +157,19 @@ function getRoom(name) {
   return room;
 }
 
+/** A room's document: the open one, or a copy loaded from the store. */
+async function loadDoc(name) {
+  const open = rooms.get(name);
+  if (open) {
+    await open.ready;
+    return open.doc;
+  }
+  const doc = new Y.Doc();
+  const saved = await store.load(name);
+  if (saved) Y.applyUpdate(doc, saved);
+  return doc;
+}
+
 /** @param {Room} room @param {Uint8Array} message */
 function broadcast(room, message) {
   for (const conn of room.conns.keys()) send(room, conn, message);
@@ -116,13 +192,16 @@ function closeConn(room, conn) {
   awarenessProtocol.removeAwarenessStates(room.awareness, [...owned], null);
   conn.close();
   if (room.conns.size === 0) {
-    // Last person left: save now and free the memory.
-    store.saveNow(room.name, Y.encodeStateAsUpdate(room.doc)).finally(() => {
-      if (room.conns.size === 0 && rooms.get(room.name) === room) {
-        room.doc.destroy();
-        rooms.delete(room.name);
-      }
-    });
+    // Last person left: save now and free the memory. A failed save must not crash the server.
+    store
+      .saveNow(room.name, Y.encodeStateAsUpdate(room.doc))
+      .catch((err) => console.error(`[${room.name}] save failed`, err.message))
+      .finally(() => {
+        if (room.conns.size === 0 && rooms.get(room.name) === room) {
+          room.doc.destroy();
+          rooms.delete(room.name);
+        }
+      });
   }
 }
 
@@ -133,6 +212,12 @@ function onMessage(room, conn, data) {
     const encoder = encoding.createEncoder();
     const type = decoding.readVarUint(decoder);
     if (type === MESSAGE_SYNC) {
+      // View-only visitors may ask for the document (step 1) but their changes are dropped.
+      if (connInfo.get(conn)?.readOnly) {
+        const peek = decoding.createDecoder(data);
+        decoding.readVarUint(peek);
+        if (decoding.readVarUint(peek) !== syncProtocol.messageYjsSyncStep1) return;
+      }
       encoding.writeVarUint(encoder, MESSAGE_SYNC);
       syncProtocol.readSyncMessage(decoder, encoder, room.doc, conn);
       // Only reply when there is something to say (a sync step 2).
@@ -149,18 +234,366 @@ function onMessage(room, conn, data) {
   }
 }
 
-const server = http.createServer((req, res) => {
-  // Health check for the hosting platform.
-  res.writeHead(200, { 'Content-Type': 'text/plain' });
-  res.end(`chalkline sync ok, ${rooms.size} open rooms`);
+// ---------- Access ----------
+
+/** The room's creator key hash, recording this visitor's key when the room has none yet. */
+async function creatorHash(name, key) {
+  const stored = await store.loadKeyHash(name);
+  if (stored || !key) return stored;
+  return store.setKeyHash(name, hashKey(key));
+}
+
+/** @returns {Promise<{ allowed: boolean, readOnly: boolean, userId: string | null, isCreator: boolean }>} */
+async function accessFor(name, { token, key }) {
+  const [userId, keyHash, room] = await Promise.all([
+    userFromToken(db, token),
+    creatorHash(name, key),
+    findRoom(db, name),
+  ]);
+  const isCreator = keyMatches(key, keyHash);
+  const isMember =
+    room?.visibility === 'private' && userId && room.owner_id !== userId
+      ? (await membersOf(db, name, [userId])).has(userId)
+      : false;
+  const decision = decideAccess({
+    kind: roomKind(name),
+    room,
+    hasKey: Boolean(keyHash),
+    isCreator,
+    userId,
+    isMember,
+  });
+  return { ...decision, userId, isCreator, hasKey: Boolean(keyHash) };
+}
+
+/** Applies sharing changes (made private, set to view only, member removed) to open rooms. */
+async function recheckRooms() {
+  if (!db) return;
+  for (const room of rooms.values()) {
+    if (!room.conns.size) continue;
+    try {
+      const row = await findRoom(db, room.name);
+      const conns = [...room.conns.keys()];
+      const members =
+        row?.visibility === 'private'
+          ? await membersOf(
+              db,
+              room.name,
+              conns.map((c) => connInfo.get(c)?.userId),
+            )
+          : new Set();
+      for (const conn of conns) {
+        const info = connInfo.get(conn);
+        if (!info) continue;
+        const decision = decideAccess({
+          kind: roomKind(room.name),
+          room: row,
+          hasKey: info.hasKey,
+          isCreator: info.isCreator,
+          userId: info.userId,
+          isMember: members.has(info.userId),
+        });
+        if (!decision.allowed) conn.close(4403, 'private');
+        else if (info.readOnly !== decision.readOnly) {
+          info.readOnly = decision.readOnly;
+          send(room, conn, accessMessage(info.readOnly));
+        }
+      }
+    } catch (err) {
+      console.error(`[${room.name}] recheck failed`, err.message);
+    }
+  }
+}
+setInterval(() => recheckRooms(), RECHECK_MS).unref();
+
+// ---------- Limits ----------
+
+const connsPerIp = new Map();
+const requestsPerIp = new Map();
+setInterval(() => requestsPerIp.clear(), 60_000).unref();
+
+function tooManyRequests(ip) {
+  const n = (requestsPerIp.get(ip) || 0) + 1;
+  requestsPerIp.set(ip, n);
+  return n > MAX_REQUESTS_PER_MINUTE;
+}
+
+// ---------- Live quizzes ----------
+
+const live = createLiveHub({
+  async loadQuiz(quizId) {
+    return readQuiz(await loadDoc(`quiz-${quizId}`));
+  },
+  async canHost(quizId, userId, key) {
+    const name = `quiz-${quizId}`;
+    const [keyHash, room] = await Promise.all([creatorHash(name, key), findRoom(db, name)]);
+    return decideAccess({
+      kind: 'quiz',
+      room,
+      hasKey: Boolean(keyHash),
+      isCreator: keyMatches(key, keyHash),
+      userId,
+    }).allowed;
+  },
+  async saveResults(rows) {
+    if (!db) return;
+    for (const row of rows) {
+      const err = await insertResult(db, row);
+      if (err) console.error(`[live ${row.quiz_id}] save result: ${err}`);
+    }
+  },
 });
 
-const wss = new WebSocketServer({ server });
+// ---------- HTTP API ----------
 
-wss.on('connection', async (conn, req) => {
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Chalkline-Key',
+  'Access-Control-Max-Age': '600',
+};
+
+function json(res, status, body) {
+  res.writeHead(status, { ...CORS, 'Content-Type': 'application/json' });
+  res.end(JSON.stringify(body));
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > MAX_BODY) {
+        reject(Object.assign(new Error('too large'), { status: 413 }));
+        req.destroy();
+      } else chunks.push(c);
+    });
+    req.on('end', () => {
+      try {
+        resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {});
+      } catch {
+        reject(Object.assign(new Error('bad json'), { status: 400 }));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+/** Marked homework for the browser. Right answers are only shown when the attempt counts. */
+function markedResult(quiz, responses, { showAnswers }) {
+  const graded = gradeQuiz(quiz.questions, responses, quiz.settings);
+  return {
+    score: graded.score,
+    total: graded.total,
+    percent: graded.percent,
+    results: graded.results,
+    answers: showAnswers
+      ? Object.fromEntries(quiz.questions.map((q) => [q.id, rightAnswer(q)]))
+      : null,
+  };
+}
+
+async function getQuiz(req, res, quizId) {
+  const { token } = credentialsFromHeaders(req);
+  const name = `quiz-${quizId}`;
+  const [doc, room, userId] = await Promise.all([
+    loadDoc(name),
+    findRoom(db, name),
+    userFromToken(db, token),
+  ]);
+  if (room?.visibility === 'private' && room.owner_id !== userId) {
+    return json(res, 403, { error: 'private' });
+  }
+  const quiz = readQuiz(doc);
+  let submitted = null;
+  if (db && userId) {
+    const prev = await homeworkResult(db, userId, quizId);
+    if (prev) {
+      submitted = {
+        ...markedResult(quiz, prev.responses, { showAnswers: true }),
+        responses: prev.responses,
+        score: Number(prev.score),
+        total: prev.total,
+        percent: prev.total ? Math.round((Number(prev.score) / prev.total) * 100) : 0,
+        submittedAt: Date.parse(prev.submitted_at),
+      };
+    }
+  }
+  return json(res, 200, {
+    title: quiz.title,
+    dueAt: quiz.dueAt,
+    theme: quiz.theme,
+    questions: quiz.questions.map(publicQuestion),
+    accounts: Boolean(db),
+    signedIn: Boolean(userId),
+    submitted,
+  });
+}
+
+async function submitQuiz(req, res, quizId) {
+  const body = await readBody(req);
+  const { token } = credentialsFromHeaders(req);
+  const userId = await userFromToken(db, token);
+  const quiz = readQuiz(await loadDoc(`quiz-${quizId}`));
+  if (!quiz.questions.length) return json(res, 404, { error: 'This quiz has no questions.' });
+  const responses = cleanResponses(quiz.questions, body.responses);
+
+  // Guests can try the quiz, but only see right and wrong: otherwise they could read the
+  // answers, then sign in and hand in a perfect score.
+  if (!db || !userId) {
+    return json(res, 200, {
+      ...markedResult(quiz, responses, { showAnswers: !db }),
+      saved: false,
+    });
+  }
+  if (await homeworkResult(db, userId, quizId)) {
+    return json(res, 409, { error: 'You have already handed in this quiz.' });
+  }
+  const marked = markedResult(quiz, responses, { showAnswers: true });
+  const err = await insertResult(db, {
+    user_id: userId,
+    quiz_id: quizId,
+    quiz_title: quiz.title || 'Untitled quiz',
+    score: marked.score,
+    total: marked.total,
+    responses,
+    mode: 'homework',
+    due_at: quiz.dueAt ? new Date(quiz.dueAt).toISOString() : null,
+  });
+  if (err === 'already-submitted') {
+    return json(res, 409, { error: 'You have already handed in this quiz.' });
+  }
+  if (err) return json(res, 500, { error: `Your answers were marked but not saved: ${err}` });
+  return json(res, 200, { ...marked, saved: true, submittedAt: Date.now() });
+}
+
+async function claim(req, res) {
+  if (!db) return json(res, 503, { error: 'Accounts are not set up on this server.' });
+  const body = await readBody(req);
+  const { token, key } = credentialsFromHeaders(req);
+  const { kind, id, title } = body;
+  if (!['board', 'deck', 'quiz'].includes(kind) || !validId(id)) {
+    return json(res, 400, { error: 'Bad room.' });
+  }
+  const userId = await userFromToken(db, token);
+  if (!userId) return json(res, 401, { error: 'Sign in first.' });
+  const name = kind === 'board' ? id : `${kind}-${id}`;
+
+  const existing = await findRoom(db, name);
+  if (existing) {
+    return existing.owner_id === userId
+      ? json(res, 200, { ok: true })
+      : json(res, 409, { error: 'Someone else already saved this.' });
+  }
+  const keyHash = await creatorHash(name, key);
+  // Without room keys (migration 0004 not run yet) anyone may save an unsaved room, as before.
+  const keysOn = store.keysSupported !== false;
+  if (keysOn && !keyMatches(key, keyHash)) {
+    return json(res, 403, { error: 'Only the person who started this can save it.' });
+  }
+  await insertRoom(db, { id: roomIdFor(name), kind, ownerId: userId, title });
+  return json(res, 200, { ok: true });
+}
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url || '/', 'http://local');
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204, CORS);
+    res.end();
+    return;
+  }
+  if (!url.pathname.startsWith('/api/')) {
+    // Health check for the hosting platform.
+    res.writeHead(200, { 'Content-Type': 'text/plain' });
+    res.end(`chalkline sync ok, ${rooms.size} open rooms, ${live.sessions.size} live quizzes`);
+    return;
+  }
+  if (tooManyRequests(clientIp(req))) return json(res, 429, { error: 'Too many requests.' });
+  try {
+    const quiz = url.pathname.match(/^\/api\/quiz\/([^/]+)(\/submit)?$/);
+    if (quiz && validId(quiz[1])) {
+      if (!quiz[2] && req.method === 'GET') return await getQuiz(req, res, quiz[1]);
+      if (quiz[2] && req.method === 'POST') return await submitQuiz(req, res, quiz[1]);
+    }
+    if (url.pathname === '/api/claim' && req.method === 'POST') return await claim(req, res);
+    if (url.pathname === '/api/status' && req.method === 'GET') {
+      // Room keys need migration 0004; asking for one finds out whether it has been run.
+      await store.loadKeyHash('status-check');
+      return json(res, 200, { accounts: Boolean(db), keys: store.keysSupported !== false });
+    }
+    return json(res, 404, { error: 'Not found.' });
+  } catch (err) {
+    console.error(`${req.method} ${url.pathname}`, err.message);
+    return json(res, err.status || 500, { error: err.status ? err.message : 'Server error.' });
+  }
+});
+
+// ---------- WebSockets ----------
+
+const wss = new WebSocketServer({
+  server,
+  maxPayload: MAX_MESSAGE,
+  // Browsers offer "chalkline" plus their credentials; answer with "chalkline".
+  handleProtocols: (protocols) => (protocols.has(PROTOCOL) ? PROTOCOL : false),
+});
+
+wss.on('connection', (conn, req) => {
+  // Without a listener, a bad frame (for example one over MAX_MESSAGE) would crash the server.
+  conn.on('error', (err) => console.error('socket error', err.code || err.message));
+  const ip = clientIp(req);
+  const open = (connsPerIp.get(ip) || 0) + 1;
+  connsPerIp.set(ip, open);
+  conn.on('close', () => {
+    const n = (connsPerIp.get(ip) || 1) - 1;
+    if (n <= 0) connsPerIp.delete(ip);
+    else connsPerIp.set(ip, n);
+  });
+  if (open > MAX_CONNS_PER_IP) {
+    conn.close(4429, 'too many connections');
+    return;
+  }
+
+  const credentials = credentialsFromProtocols(req.headers['sec-websocket-protocol']);
+  const path = (req.url || '/').split('?')[0];
+  const liveMatch = path.match(/^\/live\/([^/]+)$/);
+  if (liveMatch) {
+    if (!validId(liveMatch[1])) {
+      conn.close(4400, 'bad quiz id');
+      return;
+    }
+    connectLive(conn, liveMatch[1], credentials).catch((err) => {
+      console.error('live connect failed', err.message);
+      conn.close(1011, 'server error');
+    });
+    return;
+  }
+  connectRoom(conn, req, credentials).catch((err) => {
+    console.error('connect failed', err.message);
+    conn.close(1011, 'server error');
+  });
+});
+
+async function connectLive(conn, quizId, { token, key }) {
+  const pending = [];
+  let handler = null;
+  conn.on('message', (msg) => {
+    const text = msg.toString();
+    if (handler) handler.message(text);
+    else if (pending.length < 20) pending.push(text);
+  });
+  conn.on('close', () => handler?.close());
+  const userId = await userFromToken(db, token);
+  if (conn.readyState !== conn.OPEN) return;
+  handler = live.connect(quizId, conn, { userId, key });
+  for (const text of pending) handler.message(text);
+}
+
+async function connectRoom(conn, req, credentials) {
   const name = roomNameFromUrl(req.url);
   if (!name) {
-    conn.close(1008, 'bad room id');
+    // 44xx tells the browser not to retry.
+    conn.close(4400, 'bad room id');
     return;
   }
   conn.binaryType = 'arraybuffer';
@@ -172,25 +605,22 @@ wss.on('connection', async (conn, req) => {
   conn.on('message', (msg) => {
     const data = new Uint8Array(msg);
     if (loaded) onMessage(room, conn, data);
-    else early.push(data);
+    else if (early.length < 200) early.push(data);
   });
 
-  if (db) {
-    const token = new URL(req.url, 'http://local').searchParams.get('token') || null;
-    try {
-      const { allowed } = await checkAccess(db, name, token);
-      if (!allowed) {
-        // 4403 tells the browser not to retry: the room is private.
-        conn.close(4403, 'private');
-        return;
-      }
-    } catch (err) {
-      console.error(err.message);
-      conn.close(1011, 'server error');
-      return;
-    }
-    if (conn.readyState !== conn.OPEN) return;
+  const access = await accessFor(name, credentials);
+  if (!access.allowed) {
+    // 4403 tells the browser not to retry: the room is private.
+    conn.close(4403, 'private');
+    return;
   }
+  if (conn.readyState !== conn.OPEN) return;
+  connInfo.set(conn, {
+    userId: access.userId,
+    isCreator: access.isCreator,
+    hasKey: access.hasKey,
+    readOnly: access.readOnly,
+  });
 
   room = getRoom(name);
   room.conns.set(conn, new Set());
@@ -202,7 +632,7 @@ wss.on('connection', async (conn, req) => {
   const ping = setInterval(() => {
     if (!alive) {
       clearInterval(ping);
-      closeConn(room, conn);
+      conn.terminate();
       return;
     }
     alive = false;
@@ -210,10 +640,17 @@ wss.on('connection', async (conn, req) => {
   }, 30_000);
   conn.on('close', () => clearInterval(ping));
 
-  await room.ready;
+  try {
+    await room.ready;
+  } catch {
+    return; // getRoom already closed this connection
+  }
+  if (conn.readyState !== conn.OPEN) return;
   loaded = true;
 
-  // Start the sync: send our state vector, then everyone's current presence.
+  // Say whether this visitor may change the room, then start the sync:
+  // send our state vector, then everyone's current presence.
+  send(room, conn, accessMessage(access.readOnly));
   const encoder = encoding.createEncoder();
   encoding.writeVarUint(encoder, MESSAGE_SYNC);
   syncProtocol.writeSyncStep1(encoder, room.doc);
@@ -231,14 +668,14 @@ wss.on('connection', async (conn, req) => {
   }
 
   for (const data of early) onMessage(room, conn, data);
-});
+}
 
 server.listen(PORT, () => {
   console.log(`Chalkline sync server listening on ws://localhost:${PORT}`);
 });
 
 async function shutdown() {
-  await Promise.all(
+  await Promise.allSettled(
     [...rooms.values()].map((r) => store.saveNow(r.name, Y.encodeStateAsUpdate(r.doc))),
   );
   process.exit(0);

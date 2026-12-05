@@ -2,14 +2,11 @@
 
 import { useEffect, useState } from 'react';
 import * as Y from 'yjs';
-import { WebsocketProvider } from 'y-websocket';
 import { isValidEvent } from '@chalkline/shared';
-import { accessToken } from './auth';
+import { createProvider } from './syncApi';
 
 /** Marks changes made by this browser, so undo only touches our own strokes. */
 export const LOCAL_ORIGIN = 'chalkline-local';
-
-export const SYNC_URL = process.env.NEXT_PUBLIC_SYNC_URL || 'ws://localhost:1234';
 
 /** Validation results per event object, so each event is checked only once. */
 const checked = new WeakMap();
@@ -32,21 +29,17 @@ export function useRoom(roomId, user) {
   const [events, setEvents] = useState([]);
   const [status, setStatus] = useState('connecting');
   const [synced, setSynced] = useState(false);
+  const [readOnly, setReadOnly] = useState(false);
   const [peers, setPeers] = useState([]);
   const [undoState, setUndoState] = useState({ canUndo: false, canRedo: false });
+  // Reconnect only when the person changes, not when they rename themselves or pick a colour.
+  const userId = user?.id ?? null;
 
   useEffect(() => {
-    if (!user) return;
+    if (!userId) return;
     const doc = new Y.Doc();
     const yEvents = doc.getArray('events');
-    const provider = new WebsocketProvider(SYNC_URL, roomId, doc, {
-      // Read on every (re)connect, so a refreshed sign-in token is always the one sent.
-      params: {
-        get token() {
-          return accessToken() || '';
-        },
-      },
-    });
+    const provider = createProvider(roomId, doc, { onAccess: setReadOnly });
     const undoManager = new Y.UndoManager(yEvents, {
       trackedOrigins: new Set([LOCAL_ORIGIN]),
       captureTimeout: 0, // every stroke is its own undo step
@@ -71,18 +64,22 @@ export function useRoom(roomId, user) {
     yEvents.observe(onEvents);
     provider.on('status', onStatus);
     provider.on('sync', onSync);
-    // The server closes with 4403 when this board is private and we may not open it.
-    const onClosed = ({ code }) => code === 4403 && setStatus('denied');
+    // The server closes with 4403 when this board is private and we may not open it,
+    // and 4400 when the link is not a valid board.
+    const onClosed = ({ code }) => {
+      if (code === 4403) setStatus('denied');
+      else if (code === 4400) setStatus('invalid');
+    };
     provider.on('closed', onClosed);
     provider.awareness.on('change', onAwareness);
     undoManager.on('stack-item-added', onStack);
     undoManager.on('stack-item-popped', onStack);
     undoManager.on('stack-cleared', onStack);
 
-    provider.awareness.setLocalStateField('user', user);
     onEvents();
     // The room is created by this effect, so this is where render learns about it.
     // eslint-disable-next-line react-hooks/set-state-in-effect
+    setStatus('connecting');
     setRoom({ doc, yEvents, provider, undoManager });
 
     return () => {
@@ -92,10 +89,19 @@ export function useRoom(roomId, user) {
       doc.destroy();
       setRoom(null);
       setSynced(false);
+      setReadOnly(false);
     };
-  }, [roomId, user]);
+  }, [roomId, userId]);
 
-  return { room, events, status, synced, peers, ...undoState };
+  // Name and colour changes only update presence.
+  const name = user?.name;
+  const color = user?.color;
+  useEffect(() => {
+    if (room && userId)
+      room.provider.awareness.setLocalStateField('user', { id: userId, name, color });
+  }, [room, userId, name, color]);
+
+  return { room, events, status, synced, readOnly, peers, ...undoState };
 }
 
 /**

@@ -128,8 +128,35 @@ html {
   color: var(--color-ink);
 }
 
-/* Wide-and-tall screens get the vertical tool rail on the board */
-@custom-variant rail (@media (min-width: 768px) and (min-height: 700px));
+/* The board's tools as a vertical rail on the left instead of a bar along the bottom.
+   Automatic on wide-and-tall screens; people can pick either one with the toolbar's
+   "Move toolbar" button, which sets data-toolbar="side" or "bottom" on <html>. */
+@custom-variant rail {
+  @media (min-width: 768px) and (min-height: 700px) {
+    &:where(:root:not([data-toolbar='bottom']) *) {
+      @slot;
+    }
+  }
+  /* Phones always keep the bottom bar. */
+  @media (min-width: 768px) {
+    &:where(:root[data-toolbar='side'] *) {
+      @slot;
+    }
+  }
+}
+
+/* Tailwind resets buttons to the arrow cursor; anything clickable gets the hand. */
+@layer base {
+  button:not(:disabled),
+  [role='button']:not([aria-disabled='true']),
+  summary,
+  select:not(:disabled),
+  label:has(> input[type='checkbox']),
+  input[type='checkbox']:not(:disabled),
+  input[type='radio']:not(:disabled) {
+    cursor: pointer;
+  }
+}
 
 /* ── Tooltips: put data-tip="Pen (P)" on an element with class `tip` ──
    `tip-below`, `tip-right` (often `rail:tip-right`) and `tip-end` change the side. */
@@ -351,6 +378,76 @@ html {
   animation: var(--animate-shimmer);
 }
 
+/* ── Loaders (components/Loader.js) ── */
+.chalk-loader path {
+  stroke-dasharray: 1;
+  animation: chalk-draw 1.6s var(--ease-out-soft, ease-in-out) infinite;
+}
+.chalk-loader circle {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: chalk-dot 1.6s ease-in-out infinite;
+}
+@keyframes chalk-draw {
+  0% {
+    stroke-dashoffset: 1;
+  }
+  55% {
+    stroke-dashoffset: 0;
+  }
+  100% {
+    stroke-dashoffset: -1;
+  }
+}
+@keyframes chalk-dot {
+  0%,
+  45% {
+    transform: scale(0);
+  }
+  60% {
+    transform: scale(1.25);
+  }
+  75%,
+  100% {
+    transform: scale(1);
+  }
+}
+.top-loader {
+  width: 0;
+}
+.top-loader-run {
+  animation: top-loader-grow 8s cubic-bezier(0.1, 0.8, 0.2, 1) forwards;
+}
+.top-loader-done {
+  width: 100%;
+  opacity: 0;
+  transition:
+    width 200ms ease-out,
+    opacity 300ms ease 150ms;
+}
+@keyframes top-loader-grow {
+  from {
+    width: 0;
+  }
+  10% {
+    width: 35%;
+  }
+  to {
+    width: 90%;
+  }
+}
+
+/* Native dropdowns: our own arrow, with room on the right so text never runs into it.
+   Outside any layer, so it wins over padding utilities like px-2. */
+select:not([multiple]):not([size]) {
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2378716c' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.6rem center;
+  background-size: 1rem;
+  padding-right: 2.25rem;
+}
+
 /* Reduced motion: keep everything visible, drop movement */
 @media (prefers-reduced-motion: reduce) {
   html {
@@ -367,7 +464,157 @@ html {
     opacity: 1;
     transform: none;
   }
-  .draw-loop {
+  .draw-loop,
+  .chalk-loader path {
     stroke-dashoffset: 0 !important;
+  }
+  .chalk-loader circle {
+    transform: none !important;
+  }
+}
+
+/*
+ * ─────────────────────────────────────────────────────────────
+ *  Quiz and deck themes
+ *  <ThemeScope> (components/theme/ThemeScope.js) sets the --cl-* variables from a theme
+ *  (lib/theme.js) and adds .cl-themed. Inside it, the colours the quiz and deck screens
+ *  were written with follow the theme instead, so those screens need no theme code.
+ *  These rules are outside Tailwind's layers, so they win over its utilities.
+ *  Quizzes and decks without a theme never get .cl-themed and look exactly as before.
+ * ─────────────────────────────────────────────────────────────
+ */
+.cl-themed {
+  background: var(--cl-bg);
+  color: var(--cl-text);
+  font-family: var(--cl-font);
+}
+
+/* Text written as dark-on-light follows the background or card it sits on. */
+.cl-themed :is(.text-stone-900, .text-stone-800, .text-stone-700, .text-ink, .text-indigo-900) {
+  color: inherit;
+}
+.cl-themed :is(.text-stone-600, .text-stone-500, .text-stone-400) {
+  color: color-mix(in srgb, currentColor 68%, transparent);
+}
+
+/* Cards, choices and game tiles */
+.cl-themed .bg-white {
+  background-color: var(--cl-surface);
+  color: var(--cl-surface-text);
+}
+.cl-themed :is(.bg-stone-50, .bg-stone-100),
+.cl-themed :is(.hover\:bg-stone-50, .hover\:bg-stone-100):hover {
+  background-color: color-mix(in srgb, var(--cl-surface-text) 9%, var(--cl-surface));
+  color: var(--cl-surface-text);
+}
+.cl-themed :is(.border-stone-100, .border-stone-200, .border-stone-300) {
+  border-color: color-mix(in srgb, var(--cl-surface-text) 20%, transparent);
+}
+
+/* The accent colour: main buttons, selected answers and tabs, links */
+.cl-themed :is(.bg-indigo-600, .bg-indigo-500, .bg-stone-900, .bg-primary) {
+  background-color: var(--cl-accent);
+  color: var(--cl-accent-text);
+}
+.cl-themed :is(.hover\:bg-indigo-500, .hover\:bg-indigo-600):hover {
+  background-color: color-mix(in srgb, var(--cl-accent) 85%, var(--cl-accent-text));
+}
+.cl-themed .bg-indigo-50 {
+  background-color: color-mix(in srgb, var(--cl-accent) 18%, var(--cl-surface));
+  color: var(--cl-surface-text);
+}
+.cl-themed :is(.text-indigo-600, .text-indigo-700, .hover\:text-indigo-600:hover) {
+  color: var(--cl-accent);
+}
+.cl-themed
+  :is(
+    .border-indigo-300,
+    .border-indigo-400,
+    .border-indigo-500,
+    .border-indigo-600,
+    .hover\:border-indigo-300:hover,
+    .hover\:border-indigo-400:hover,
+    .focus\:border-indigo-500:focus
+  ) {
+  border-color: var(--cl-accent);
+}
+.cl-themed .ring-indigo-500 {
+  --tw-ring-color: var(--cl-accent);
+}
+
+/* Right and wrong stay green and red, adjusted to stay readable on dark cards. */
+.cl-themed :is(.text-emerald-600, .text-emerald-700) {
+  color: color-mix(in srgb, #059669 72%, var(--cl-surface-text));
+}
+.cl-themed :is(.text-red-500, .text-red-600, .text-red-700) {
+  color: color-mix(in srgb, #dc2626 72%, var(--cl-surface-text));
+}
+.cl-themed .bg-emerald-50 {
+  background-color: color-mix(in srgb, #10b981 22%, var(--cl-surface));
+}
+.cl-themed .bg-red-50 {
+  background-color: color-mix(in srgb, #ef4444 22%, var(--cl-surface));
+}
+
+/* The two sides of a flashcard (decks) */
+.cl-themed .cl-face-front {
+  background: var(--cl-front-bg);
+  color: var(--cl-front-text);
+}
+.cl-themed .cl-face-back {
+  background: var(--cl-back-bg);
+  color: var(--cl-back-text);
+}
+/* The back shown inside the front card, as on the study screen. */
+.cl-themed .cl-face-panel {
+  min-width: 60%;
+  padding: 1.25rem 1.5rem;
+  border-radius: 1rem;
+}
+
+/*
+ * ─────────────────────────────────────────────────────────────
+ *  Match the pairs (components/games/DeckGames.js)
+ *  White tiles on a cream board, with a soft indigo shadow. A matched pair shows green for a
+ *  moment, then fades out and leaves its space empty. With a theme, the board and shadow
+ *  follow the theme's colours.
+ * ─────────────────────────────────────────────────────────────
+ */
+.cl-match-board {
+  background: var(--color-cream);
+}
+.cl-themed .cl-match-board {
+  background: color-mix(in srgb, var(--cl-surface-text) 5%, var(--cl-surface));
+}
+.cl-match-tile {
+  box-shadow:
+    0 1px 2px rgb(79 70 229 / 0.06),
+    0 4px 12px -2px rgb(79 70 229 / 0.12);
+}
+.cl-themed .cl-match-tile {
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 0.08),
+    0 4px 12px -2px color-mix(in srgb, var(--cl-accent) 22%, transparent);
+}
+.cl-match-done {
+  animation: cl-match-out 900ms ease forwards;
+}
+@keyframes cl-match-out {
+  0%,
+  45% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.96);
+    visibility: hidden;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  /* No fade: matched tiles stay, green and dimmed. */
+  .cl-match-done {
+    animation: none;
+    opacity: 0.5;
   }
 }

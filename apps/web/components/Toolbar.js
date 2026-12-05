@@ -14,12 +14,15 @@ import {
   Square,
   LayoutTemplate,
   Network,
+  PanelBottom,
+  PanelLeft,
   StickyNote,
   Type,
   Undo2,
   Zap,
 } from 'lucide-react';
 import { TEMPLATES } from '@/lib/templates';
+import { useToolbarPlace } from '@/lib/toolbarPlace';
 
 /** Ink colours in the colour popover. */
 export const INK_COLORS = [
@@ -98,6 +101,29 @@ function Divider() {
       className="mx-1.5 h-7 w-px bg-line rail:mx-0 rail:my-1.5 rail:h-px rail:w-7"
       aria-hidden="true"
     />
+  );
+}
+
+/** Moves the toolbar between the bottom and the left side (tablets and computers only). */
+function MoveToolbarButton() {
+  const [place, setPlace] = useToolbarPlace();
+  const side = place === 'side';
+  return (
+    <div className="hidden items-center md:flex rail:flex-col">
+      <Divider />
+      <ToolButton
+        label={side ? 'Move toolbar to the bottom' : 'Move toolbar to the side'}
+        onClick={() => setPlace(side ? 'bottom' : 'side')}
+        testId="move-toolbar"
+        data-place={place}
+      >
+        {side ? (
+          <PanelBottom size={20} strokeWidth={1.8} />
+        ) : (
+          <PanelLeft size={20} strokeWidth={1.8} />
+        )}
+      </ToolButton>
+    </div>
   );
 }
 
@@ -274,6 +300,31 @@ export default function Toolbar({
   disabled,
   onTemplate,
 }) {
+  // On phones the bar scrolls sideways; fade the edge where more tools are hidden.
+  const barRef = useRef(null);
+  const [edges, setEdges] = useState({ left: false, right: false });
+  useEffect(() => {
+    const bar = barRef.current;
+    if (!bar) return;
+    const update = () => {
+      // Only when the bar scrolls (phones); on the side rail open menus overflow on purpose.
+      const scrollable =
+        getComputedStyle(bar).overflowX !== 'visible' && bar.scrollWidth > bar.clientWidth + 1;
+      setEdges({
+        left: scrollable && bar.scrollLeft > 1,
+        right: scrollable && bar.scrollLeft + bar.clientWidth < bar.scrollWidth - 1,
+      });
+    };
+    update();
+    bar.addEventListener('scroll', update, { passive: true });
+    const observer = new ResizeObserver(update);
+    observer.observe(bar);
+    return () => {
+      bar.removeEventListener('scroll', update);
+      observer.disconnect();
+    };
+  }, []);
+
   const simple = (id, label, key, Icon) => (
     <ToolButton
       active={tool === id}
@@ -286,57 +337,69 @@ export default function Toolbar({
     </ToolButton>
   );
 
+  // The fades sit over the bar rather than masking it, so open menus are never hidden.
+  const fade = 'pointer-events-none absolute inset-y-px w-10 from-paper to-transparent';
   return (
-    <div
-      className={`flex max-w-[calc(100vw-2rem)] items-center overflow-x-auto rounded-card border border-line bg-paper/95 p-1.5 shadow-float [scrollbar-width:none] rail:max-w-none rail:flex-col rail:overflow-visible rail:backdrop-blur ${
-        disabled ? 'pointer-events-none opacity-40' : ''
-      }`}
-      role="toolbar"
-      aria-label="Drawing tools"
-    >
-      <Cluster label="Navigate">
-        {simple('select', 'Select', 'V', MousePointer2)}
-        {simple('pan', 'Pan', 'H', Hand)}
-      </Cluster>
-      <Divider />
-      <Cluster label="Draw">
-        {simple('pen', 'Pen', 'P', Pencil)}
-        {simple('eraser', 'Eraser', 'E', Eraser)}
-        {simple('laser', 'Laser pointer', 'K', Zap)}
-      </Cluster>
-      <Divider />
-      <Cluster label="Shapes and text">
-        <ShapesButton tool={tool} setTool={setTool} />
-        {simple('text', 'Text', 'T', Type)}
-      </Cluster>
-      <Divider />
-      <Cluster label="Notes and diagrams">
-        {simple('sticky', 'Sticky note', 'S', StickyNote)}
-        {simple('node', 'Mind map node', 'N', Network)}
-        <TemplatesButton onTemplate={onTemplate} />
-      </Cluster>
-      <Divider />
-      <Cluster label="History and colour">
-        <ToolButton
-          label="Undo"
-          shortcut="Ctrl+Z"
-          onClick={onUndo}
-          disabled={!canUndo}
-          testId="undo"
-        >
-          <Undo2 size={22} strokeWidth={1.8} />
-        </ToolButton>
-        <ToolButton
-          label="Redo"
-          shortcut="Ctrl+Shift+Z"
-          onClick={onRedo}
-          disabled={!canRedo}
-          testId="redo"
-        >
-          <Redo2 size={22} strokeWidth={1.8} />
-        </ToolButton>
-        <ColorButton color={color} setColor={setColor} width={width} setWidth={setWidth} />
-      </Cluster>
+    <div className="relative" data-more-left={edges.left} data-more-right={edges.right}>
+      {edges.left && (
+        <span className={`${fade} left-px z-10 rounded-l-card bg-gradient-to-r`} aria-hidden />
+      )}
+      {edges.right && (
+        <span className={`${fade} right-px z-10 rounded-r-card bg-gradient-to-l`} aria-hidden />
+      )}
+      <div
+        ref={barRef}
+        className={`flex max-w-[calc(100vw-2rem)] items-center overflow-x-auto rounded-card border border-line bg-paper/95 p-1.5 shadow-float [scrollbar-width:none] rail:max-w-none rail:flex-col rail:overflow-visible rail:backdrop-blur ${
+          disabled ? 'pointer-events-none opacity-40' : ''
+        }`}
+        role="toolbar"
+        aria-label="Drawing tools"
+      >
+        <Cluster label="Navigate">
+          {simple('select', 'Select', 'V', MousePointer2)}
+          {simple('pan', 'Pan', 'H', Hand)}
+        </Cluster>
+        <Divider />
+        <Cluster label="Draw">
+          {simple('pen', 'Pen', 'P', Pencil)}
+          {simple('eraser', 'Eraser', 'E', Eraser)}
+          {simple('laser', 'Laser pointer', 'K', Zap)}
+        </Cluster>
+        <Divider />
+        <Cluster label="Shapes and text">
+          <ShapesButton tool={tool} setTool={setTool} />
+          {simple('text', 'Text', 'T', Type)}
+        </Cluster>
+        <Divider />
+        <Cluster label="Notes and diagrams">
+          {simple('sticky', 'Sticky note', 'S', StickyNote)}
+          {simple('node', 'Mind map node', 'N', Network)}
+          <TemplatesButton onTemplate={onTemplate} />
+        </Cluster>
+        <Divider />
+        <Cluster label="History and colour">
+          <ToolButton
+            label="Undo"
+            shortcut="Ctrl+Z"
+            onClick={onUndo}
+            disabled={!canUndo}
+            testId="undo"
+          >
+            <Undo2 size={22} strokeWidth={1.8} />
+          </ToolButton>
+          <ToolButton
+            label="Redo"
+            shortcut="Ctrl+Shift+Z"
+            onClick={onRedo}
+            disabled={!canRedo}
+            testId="redo"
+          >
+            <Redo2 size={22} strokeWidth={1.8} />
+          </ToolButton>
+          <ColorButton color={color} setColor={setColor} width={width} setWidth={setWidth} />
+        </Cluster>
+        <MoveToolbarButton />
+      </div>
     </div>
   );
 }

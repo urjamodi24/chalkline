@@ -57,6 +57,8 @@ export const drawEventSchema = z.object({
   to: z.string().optional(),
   /** Mind map node: the node it branches from. Missing means it is the centre of a map. */
   parent: z.string().optional(),
+  /** Marks added together (a template) share a group id, so they select and move as one. */
+  group: z.string().optional(),
 });
 
 export const eraseEventSchema = z.object({
@@ -80,6 +82,8 @@ export const updateEventSchema = z.object({
       z: z.number().optional(),
       text: z.string().optional(),
       move: z.tuple([z.number(), z.number()]).optional(),
+      /** A new group id, or an empty string to take the marks out of their group. */
+      group: z.string().optional(),
     })
     .refine((p) => Object.keys(p).length > 0, 'an update must change something'),
 });

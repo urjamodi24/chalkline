@@ -3,14 +3,23 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Globe, Lock, Plus, Trash2, LogOut, LayoutDashboard } from 'lucide-react';
+import { Plus, Trash2, LogOut, LayoutDashboard, LayoutTemplate } from 'lucide-react';
 import { randomId } from '@chalkline/shared';
 import { useAuth } from '@/lib/auth';
+import PageLoader from './Loader';
 import { createRoom, deleteRoom, leaveRoom, listMyRooms, updateRoom } from '@/lib/rooms';
 
-function BoardRow({ room, mine, onRename, onVisibility, onRemove }) {
+/** Who can open a board: 'edit' and 'view' are open to anyone with the link. */
+const sharingOf = (room) =>
+  room.visibility === 'private' ? 'private' : room.link_access === 'view' ? 'view' : 'edit';
+const SHARING_FIELDS = {
+  edit: { visibility: 'link', link_access: 'edit' },
+  view: { visibility: 'link', link_access: 'view' },
+  private: { visibility: 'private', link_access: 'edit' },
+};
+
+function BoardRow({ room, mine, onRename, onSharing, onRemove }) {
   const [title, setTitle] = useState(room.title);
-  const priv = room.visibility === 'private';
   return (
     <li
       className="flex items-center gap-3 rounded-2xl border border-stone-200 bg-white p-3 pl-4 shadow-sm"
@@ -37,18 +46,17 @@ function BoardRow({ room, mine, onRename, onVisibility, onRemove }) {
         </p>
       </div>
       {mine && (
-        <button
-          type="button"
-          onClick={() => onVisibility(priv ? 'link' : 'private')}
-          title={
-            priv ? 'Only you and people you add can open it' : 'Anyone with the link can open it'
-          }
+        <select
+          value={sharingOf(room)}
+          onChange={(e) => onSharing(SHARING_FIELDS[e.target.value])}
+          aria-label="Who can open this board"
           data-testid="visibility-toggle"
-          className="flex items-center gap-1.5 rounded-lg border border-stone-200 px-2.5 py-1.5 text-xs font-medium text-stone-600 hover:bg-stone-50"
+          className="rounded-lg border border-stone-200 bg-white px-2 py-1.5 text-xs font-medium text-stone-600 hover:bg-stone-50"
         >
-          {priv ? <Lock size={14} /> : <Globe size={14} />}
-          {priv ? 'Private' : 'Anyone with link'}
-        </button>
+          <option value="edit">Anyone with the link can draw</option>
+          <option value="view">Anyone with the link can view</option>
+          <option value="private">Private: only you and people you add</option>
+        </select>
       )}
       <Link
         href={`/b/${room.id}`}
@@ -111,14 +119,23 @@ export default function MyBoards() {
           <h1 className="text-3xl font-semibold tracking-tight text-stone-900">My boards</h1>
           <p className="mt-1 text-stone-600">Every board keeps its full stroke-by-stroke replay.</p>
         </div>
-        <button
-          type="button"
-          onClick={newBoard}
-          data-testid="new-board"
-          className="flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 font-semibold text-white shadow-[0_4px_14px_-4px_rgba(79,70,229,0.6)] hover:bg-indigo-500"
-        >
-          <Plus size={18} /> New board
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href="/templates?kind=board"
+            data-testid="board-from-template"
+            className="flex items-center gap-2 rounded-xl border border-stone-200 bg-white px-4 py-2.5 font-medium text-stone-700 hover:bg-stone-50"
+          >
+            <LayoutTemplate size={18} /> Start from a template
+          </Link>
+          <button
+            type="button"
+            onClick={newBoard}
+            data-testid="new-board"
+            className="flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 font-semibold text-white shadow-[0_4px_14px_-4px_rgba(79,70,229,0.6)] hover:bg-indigo-500"
+          >
+            <Plus size={18} /> New board
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -144,10 +161,16 @@ export default function MyBoards() {
           )}
         </div>
       ) : rooms === null ? (
-        <p className="mt-10 text-stone-500">Loading…</p>
+        <PageLoader label="Loading your boards…" className="min-h-[40vh]" />
       ) : rooms.length === 0 ? (
         <div className="mt-10 rounded-2xl border border-dashed border-stone-300 p-10 text-center text-stone-500">
-          No boards yet. Start one, or open a board link someone shared with you.
+          No boards yet. Start one, or open a board link someone shared with you.{' '}
+          <Link
+            href="/templates?kind=board"
+            className="font-medium text-indigo-600 hover:underline"
+          >
+            Or start from a template.
+          </Link>
         </div>
       ) : (
         <ul className="mt-8 grid gap-3">
@@ -159,7 +182,7 @@ export default function MyBoards() {
                 room={r}
                 mine={mine}
                 onRename={(title) => change(updateRoom(r.id, { title }))}
-                onVisibility={(visibility) => change(updateRoom(r.id, { visibility }))}
+                onSharing={(fields) => change(updateRoom(r.id, fields))}
                 onRemove={() => {
                   if (!mine) return change(leaveRoom(r.id, user.id));
                   if (window.confirm('Delete this board and its replay for everyone?')) {

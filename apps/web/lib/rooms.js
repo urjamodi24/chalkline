@@ -1,6 +1,7 @@
 'use client';
 
 import { supabase } from './supabase';
+import { claimRoom } from './syncApi';
 
 /**
  * Saved boards and decks ("rooms") in Supabase. Row level security decides what
@@ -8,11 +9,18 @@ import { supabase } from './supabase';
  * Every function returns { data, error } like supabase-js does.
  */
 
-const COLUMNS = 'id, kind, owner_id, title, visibility, created_at, updated_at';
+// '*' rather than a column list, so pages still work before migration 0004 adds link_access.
+const COLUMNS = '*';
 
-/** Registers a new board or deck as owned by the signed-in person. */
+/**
+ * Saves a board, deck or quiz to the signed-in person's account. Goes through the sync
+ * server, which checks this browser started the room, so nobody can take over someone
+ * else's board by saving its link.
+ * @returns {Promise<{ error: { message: string } | null }>}
+ */
 export async function createRoom(kind, id, title = '') {
-  return supabase.from('rooms').insert({ id, kind, title }).select(COLUMNS).single();
+  const message = await claimRoom(kind, id, title);
+  return { error: message ? { message } : null };
 }
 
 /** Boards or decks the signed-in person owns or has joined, most recently changed first. */

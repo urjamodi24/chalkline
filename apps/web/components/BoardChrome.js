@@ -1,7 +1,11 @@
+'use client';
+
 import { PenLine, Share2, LayoutTemplate } from 'lucide-react';
+import { useBusy } from './Loader';
 
 /** Shown while the board works out who you are, shaped like the real board so nothing jumps. */
 export function BoardSkeleton() {
+  useBusy(true);
   return (
     <div
       className="relative h-dvh w-full overflow-hidden bg-cream"

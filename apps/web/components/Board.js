@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Plus } from 'lucide-react';
 import {
   STICKY_SIZE,
   applyUpdate,
@@ -16,7 +17,8 @@ import {
   timelineBounds,
 } from '@chalkline/shared';
 import { addEvent, addEvents, useRoom } from '@/lib/useRoom';
-import { buildTemplate } from '@/lib/templates';
+import { placeTemplate } from '@/lib/templates';
+import { takeSeed } from '@/lib/templateSeed';
 import { useIdentity } from '@/lib/identity';
 import {
   LASER_LIFE,
@@ -36,6 +38,7 @@ import PrivateNotice from './PrivateNotice';
 import HelpButton from './HelpButton';
 import { BoardSkeleton, EmptyBoardHint } from './BoardChrome';
 import { useSavedRoom } from '@/lib/useSavedRoom';
+import { SLOW_MESSAGE, useSlow } from '@/lib/useSlow';
 
 const SHORTCUTS = {
   v: 'select',
@@ -59,6 +62,9 @@ const ERASER_RADIUS = 10;
 const MIN_ZOOM = 0.1;
 const MAX_ZOOM = 4;
 const STICKY_DEFAULT = '#f29e4c';
+// A flowchart step added with a "+" button, and the space left between it and the last one.
+const STEP = { width: 180, height: 64, gap: 70 };
+const NOTE_GAP = 24;
 
 /** Wall-clock time in ms. Only called from event handlers, never while rendering. */
 const now = () => Date.now();
@@ -84,15 +90,33 @@ function picks(mark, p, zoom) {
 
 export default function Board({ roomId }) {
   const [user, setName, identityLoaded] = useIdentity();
-  const { room, events, status, synced, peers, canUndo, canRedo } = useRoom(roomId, user);
+  const { room, events, status, synced, readOnly, peers, canUndo, canRedo } = useRoom(roomId, user);
+  // Say so when the board cannot connect, instead of showing "Connecting…" forever.
+  const slow = useSlow(
+    Boolean(user) &&
+      !(status === 'connected' && synced) &&
+      status !== 'denied' &&
+      status !== 'invalid',
+  );
   const { saved, save } = useSavedRoom('board', roomId);
+  const [saveError, setSaveError] = useState(null);
+  const saveBoard = async () => {
+    setSaveError(null);
+    const err = await save();
+    if (err) setSaveError(err);
+  };
 
   const [tool, setToolState] = useState('pen');
   const [color, setColor] = useState(INK_COLORS[0]);
   const [width, setWidth] = useState(WIDTHS[1]);
   const [copied, setCopied] = useState(false);
-  const [selectedId, setSelectedId] = useState(null);
+  // The mark clicked last. If it belongs to a group (a template) the whole group is selected,
+  // unless it was picked on its own with Alt held ("solo").
+  const [selection, setSelection] = useState({ id: null, solo: false });
+  const selectedId = selection.id;
+  const setSelectedId = (id, solo = false) => setSelection({ id, solo });
   const [panning, setPanning] = useState(false);
+  const [dragging, setDragging] = useState(false); // moving a mark: hide its "+" buttons
   const [spaceHeld, setSpaceHeld] = useState(false);
 
   // Text or sticky note being typed: { kind, x, y, value, editingId? } in board coordinates.
@@ -126,7 +150,7 @@ export default function Board({ roomId }) {
   const sizeRef = useRef({ width: 0, height: 0 });
   const draftRef = useRef(null); // the mark this user is drawing right now
   const eraseRef = useRef(null); // Set of ids the eraser has touched in this drag
-  const dragRef = useRef(null); // { id, start, dx, dy } while moving a selected mark
+  const dragRef = useRef(null); // { ids, start, dx, dy } while moving the selection
   const panRef = useRef(null); // { x, y, cam } while panning
   const laserRef = useRef([]); // this user's laser trail: [x, y, time]
   const frameRef = useRef(0);
@@ -144,6 +168,12 @@ export default function Board({ roomId }) {
     () => (selectedId ? liveMarks.find((m) => m.id === selectedId) || null : null),
     [liveMarks, selectedId],
   );
+  // Everything the selection covers: the clicked mark, or its whole group.
+  const selectedMarks = useMemo(() => {
+    if (!selected) return [];
+    if (!selected.group || selection.solo) return [selected];
+    return liveMarks.filter((m) => m.group === selected.group);
+  }, [liveMarks, selected, selection.solo]);
 
   // The canvas is drawn outside React, so the latest scene is kept in a ref.
   const sceneRef = useRef({});
@@ -173,14 +203,13 @@ export default function Board({ roomId }) {
     const drag = dragRef.current;
     drawMindMapEdges(ctx, scene.liveMarks || []);
     for (const m of scene.liveMarks || []) {
-      const shown = drag?.id === m.id ? applyUpdate(m, { move: [drag.dx, drag.dy] }) : m;
+      const shown = drag?.ids.has(m.id) ? applyUpdate(m, { move: [drag.dx, drag.dy] }) : m;
       drawMark(ctx, shown, { alpha: erasing?.has(m.id) ? 0.2 : 1 });
     }
-    if (scene.selected) {
-      const shown =
-        drag?.id === scene.selected.id
-          ? applyUpdate(scene.selected, { move: [drag.dx, drag.dy] })
-          : scene.selected;
+    if (scene.selectedMarks?.length) {
+      const shown = scene.selectedMarks.map((m) =>
+        drag?.ids.has(m.id) ? applyUpdate(m, { move: [drag.dx, drag.dy] }) : m,
+      );
       drawSelection(ctx, shown, zoom);
     }
     // Other people's strokes in progress and laser pointers, shared through presence.
@@ -202,9 +231,17 @@ export default function Board({ roomId }) {
   }, [render]);
 
   useLayoutEffect(() => {
-    sceneRef.current = { ...sceneRef.current, mode, liveMarks, replayMarks, time, peers, selected };
+    sceneRef.current = {
+      ...sceneRef.current,
+      mode,
+      liveMarks,
+      replayMarks,
+      time,
+      peers,
+      selectedMarks,
+    };
     requestRender();
-  }, [requestRender, mode, liveMarks, replayMarks, time, peers, selected, cam]);
+  }, [requestRender, mode, liveMarks, replayMarks, time, peers, selectedMarks, cam]);
 
   // Keep the canvas the size of the window, sharp on high-density screens.
   useEffect(() => {
@@ -294,6 +331,30 @@ export default function Board({ roomId }) {
     [room],
   );
 
+  // Our cursor is shared wherever the pointer is on the board, including over the toolbar,
+  // panels and text boxes, so others do not lose it. Hidden only when it leaves the board.
+  const pointerRef = useRef(null); // last pointer position relative to the canvas, in px
+  const shareCursor = useCallback(() => {
+    const at = pointerRef.current;
+    if (!at) return sharePresence({ cursor: null });
+    const { x, y, zoom } = camRef.current;
+    sharePresence({ cursor: { x: round(at[0] / zoom + x), y: round(at[1] / zoom + y) } });
+  }, [sharePresence]);
+  const onBoardPointerMove = (e) => {
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    pointerRef.current = [e.clientX - rect.left, e.clientY - rect.top];
+    shareCursor();
+  };
+  const onBoardPointerLeave = () => {
+    pointerRef.current = null;
+    shareCursor();
+  };
+  // Panning, scrolling or zooming moves the board under a still pointer: keep peers in step.
+  useEffect(() => {
+    if (pointerRef.current) shareCursor();
+  }, [cam, shareCursor]);
+
   // While our laser trail is fading, keep drawing frames and keep peers updated.
   useEffect(() => {
     sceneRef.current.onLaserFrame = () => {
@@ -372,6 +433,9 @@ export default function Board({ roomId }) {
         ts: now(),
         points: [[round(ed.x), round(ed.y)]],
         text: ed.value,
+        // A note added with "+" keeps the colour and group of the note it was added from.
+        ...(ed.color ? { color: ed.color } : {}),
+        ...(ed.group ? { group: ed.group } : {}),
       }),
     );
   };
@@ -395,6 +459,7 @@ export default function Board({ roomId }) {
         points: [parent ? parent.points[0] : [round(at[0]), round(at[1])]],
         text: '',
         ...(parent ? { parent: parent.id } : {}),
+        ...(parent?.group ? { group: parent.group } : {}),
       }),
     );
     setSelectedId(id);
@@ -410,6 +475,98 @@ export default function Board({ roomId }) {
     return BRANCH_COLORS[siblings % BRANCH_COLORS.length];
   };
 
+  /** True when a w × h box centred on (cx, cy) would overlap a shape, note or node. */
+  const blocked = (cx, cy, w, h) => {
+    const corners = [
+      [cx, cy],
+      [cx - w / 2, cy - h / 2],
+      [cx + w / 2, cy - h / 2],
+      [cx - w / 2, cy + h / 2],
+      [cx + w / 2, cy + h / 2],
+    ];
+    return corners.some((p) => attachTarget(liveMarks, p));
+  };
+
+  /** Adds a node next to a mind map node: a child, or a sibling under the same parent. */
+  const addBranch = (node, kind) => {
+    commitEditor();
+    const parent = kind === 'sibling' ? liveMarks.find((m) => m.id === node.parent) : null;
+    addNode(parent || node);
+  };
+
+  /**
+   * Adds a flowchart step below (or to the right of) a shape, joined to it by an arrow,
+   * and opens its label. Both go in as one change, so one undo removes them.
+   */
+  const addStep = (shape, dir) => {
+    if (!room) return;
+    commitEditor();
+    const box = bounds(shape);
+    const { width: w, height: h, gap } = STEP;
+    let cx = dir === 'right' ? box.x + box.width + gap + w / 2 : box.x + box.width / 2;
+    let cy = dir === 'right' ? box.y + box.height / 2 : box.y + box.height + gap + h / 2;
+    // Never drop the new step on top of an old one: slide along until there is room.
+    for (let i = 0; i < 10 && blocked(cx, cy, w, h); i++) {
+      if (dir === 'right') cy += h + 30;
+      else cx += w + 40;
+    }
+    const t = now();
+    const step = parseEvent({
+      id: randomId(),
+      author: user.id,
+      tool: 'rect',
+      color: shape.color,
+      width: shape.width,
+      ts: t,
+      ...(shape.group ? { group: shape.group } : {}),
+      points: [
+        [round(cx - w / 2), round(cy - h / 2)],
+        [round(cx + w / 2), round(cy + h / 2)],
+      ],
+    });
+    const arrow = parseEvent({
+      id: randomId(),
+      author: user.id,
+      tool: 'arrow',
+      color: shape.color,
+      width: 2,
+      ts: t + 1,
+      points: [
+        [round(box.x + box.width / 2), round(box.y + box.height / 2)],
+        [round(cx), round(cy)],
+      ],
+      from: shape.id,
+      to: step.id,
+      ...(shape.group ? { group: shape.group } : {}),
+    });
+    addEvents(room, [step, arrow]);
+    setSelectedId(step.id);
+    setToolState('select');
+    setEditor({
+      kind: 'label',
+      editingId: step.id,
+      value: '',
+      x: step.points[0][0],
+      y: step.points[0][1],
+      color: step.color,
+      width: step.width,
+    });
+  };
+
+  /** Opens a new sticky note under another one, in the same colour, ready to type in. */
+  const addNoteBelow = (note) => {
+    commitEditor();
+    const [x] = note.points[0];
+    let y = note.points[0][1] + STICKY_SIZE + NOTE_GAP;
+    const half = STICKY_SIZE / 2;
+    for (let i = 0; i < 10 && blocked(x + half, y + half, STICKY_SIZE, STICKY_SIZE); i++) {
+      y += STICKY_SIZE + NOTE_GAP;
+    }
+    setSelectedId(null);
+    setToolState('select');
+    setEditor({ kind: 'sticky', x, y, value: '', color: note.color, group: note.group });
+  };
+
   const viewCentre = () => {
     const { width: w, height: h } = sizeRef.current;
     return toBoard(w / 2, h / 2);
@@ -418,9 +575,50 @@ export default function Board({ roomId }) {
   const insertTemplate = (kind) => {
     if (!room) return;
     commitEditor();
-    addEvents(room, buildTemplate(kind, viewCentre(), user.id, now()));
-    setSelectedId(null);
+    // Put it in free space near the middle of the view, never on top of existing work.
+    const { events: added, box } = placeTemplate(kind, viewCentre(), liveMarks, user.id, now());
+    addEvents(room, added);
+    setSelectedId(added[0].id); // selects the whole template, ready to drag
     setToolState('select');
+    // If the free space is off screen, bring it into view.
+    const { x, y, zoom } = camRef.current;
+    const { width: w, height: h } = sizeRef.current;
+    const inView =
+      box.x >= x &&
+      box.y >= y &&
+      box.x + box.width <= x + w / zoom &&
+      box.y + box.height <= y + h / zoom;
+    if (!inView) {
+      setCam({
+        zoom,
+        x: box.x + box.width / 2 - w / 2 / zoom,
+        y: box.y + box.height / 2 - h / 2 / zoom,
+      });
+    }
+  };
+
+  // A copy of a template starts empty: add its layout once synced (see lib/templateSeed.js).
+  const boardReady = Boolean(room && user) && !readOnly && status === 'connected' && synced;
+  const boardEmpty = events.length === 0;
+  useEffect(() => {
+    if (!boardReady || !boardEmpty) return;
+    const template = takeSeed(roomId, 'board');
+    if (template) insertTemplate(template.content.board);
+    // insertTemplate is rebuilt every render; the seed is used once, so it is not a dependency.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [boardReady, boardEmpty, roomId]);
+
+  /** Takes the selected group apart, so each piece can be moved on its own. */
+  const ungroupSelected = () => {
+    if (selectedMarks.length < 2) return;
+    addEvent(room, {
+      id: randomId(),
+      author: user.id,
+      tool: 'update',
+      ts: now(),
+      targets: selectedMarks.map((m) => m.id),
+      props: { group: '' },
+    });
   };
 
   const setTool = (t) => {
@@ -436,7 +634,7 @@ export default function Board({ roomId }) {
       author: user.id,
       tool: 'update',
       ts: now(),
-      targets: [selected.id],
+      targets: selectedMarks.map((m) => m.id),
       props,
     });
   };
@@ -448,7 +646,7 @@ export default function Board({ roomId }) {
       author: user.id,
       tool: 'eraser',
       ts: now(),
-      targets: [selected.id],
+      targets: selectedMarks.map((m) => m.id),
     });
     setSelectedId(null);
   };
@@ -471,8 +669,12 @@ export default function Board({ roomId }) {
 
   const onPointerDown = (e) => {
     if (!room) return;
+    // View-only visitors can look around but not draw: every drag pans.
     const wantsPan =
-      e.button === 1 || spaceHeld || tool === 'pan' || (mode === 'replay' && e.button === 0);
+      e.button === 1 ||
+      spaceHeld ||
+      tool === 'pan' ||
+      ((mode === 'replay' || readOnly) && e.button === 0);
     if (wantsPan) {
       e.preventDefault();
       canvasRef.current.setPointerCapture(e.pointerId);
@@ -486,7 +688,12 @@ export default function Board({ roomId }) {
     if (tool === 'node') {
       e.preventDefault();
       commitEditor();
-      addNode(null, point);
+      // On an existing node, branch off it; on empty board, start a new map.
+      const zoom = camRef.current.zoom;
+      const onNode = [...liveMarks]
+        .reverse()
+        .find((m) => m.tool === 'node' && picks(m, point, zoom));
+      addNode(onNode || null, point);
       return;
     }
 
@@ -502,9 +709,18 @@ export default function Board({ roomId }) {
     if (tool === 'select') {
       const zoom = camRef.current.zoom;
       const hit = [...liveMarks].reverse().find((m) => picks(m, point, zoom));
-      setSelectedId(hit?.id ?? null);
-      const laidOut = hit?.tool === 'node' && hit.parent;
-      if (hit && !laidOut) dragRef.current = { id: hit.id, start: point, dx: 0, dy: 0 };
+      // Alt + click picks one piece of a group on its own.
+      const solo = e.altKey;
+      setSelectedId(hit?.id ?? null, solo);
+      const grouped = hit?.group && !solo;
+      const laidOut = hit?.tool === 'node' && hit.parent; // placed by the map layout
+      if (hit && (grouped || !laidOut)) {
+        const ids = grouped
+          ? liveMarks.filter((m) => m.group === hit.group).map((m) => m.id)
+          : [hit.id];
+        dragRef.current = { ids: new Set(ids), start: point, dx: 0, dy: 0 };
+        setDragging(true);
+      }
     } else if (tool === 'eraser') {
       eraseRef.current = new Set();
       eraseAt(point);
@@ -536,7 +752,6 @@ export default function Board({ roomId }) {
       return;
     }
     const point = pointFrom(e);
-    const cursor = { x: point[0], y: point[1] };
     const draft = draftRef.current;
     if (draft) {
       if (draft.tool === 'pen') {
@@ -546,7 +761,7 @@ export default function Board({ roomId }) {
       } else {
         draft.points[1] = point.slice(0, 2);
       }
-      sharePresence({ cursor, draft: { ...draft, points: [...draft.points] } });
+      sharePresence({ draft: { ...draft, points: [...draft.points] } });
       requestRender();
       return;
     }
@@ -561,7 +776,6 @@ export default function Board({ roomId }) {
       laserRef.current.push([point[0], point[1], now()]);
       requestRender();
     }
-    sharePresence({ cursor });
   };
 
   const onPointerUp = () => {
@@ -589,13 +803,14 @@ export default function Board({ roomId }) {
     }
     const drag = dragRef.current;
     dragRef.current = null;
+    if (drag) setDragging(false);
     if (drag && (drag.dx || drag.dy)) {
       addEvent(room, {
         id: randomId(),
         author: user.id,
         tool: 'update',
         ts: now(),
-        targets: [drag.id],
+        targets: [...drag.ids],
         props: { move: [drag.dx, drag.dy] },
       });
     }
@@ -615,7 +830,7 @@ export default function Board({ roomId }) {
 
   // Double-click text or a sticky note to edit it.
   const onDoubleClick = (e) => {
-    if (mode !== 'live' || tool !== 'select') return;
+    if (mode !== 'live' || tool !== 'select' || readOnly) return;
     const point = pointFrom(e);
     const zoom = camRef.current.zoom;
     const hit = [...liveMarks]
@@ -656,6 +871,7 @@ export default function Board({ roomId }) {
       addNode,
       viewCentre,
       liveMarks,
+      readOnly,
     };
   });
   useEffect(() => {
@@ -664,6 +880,9 @@ export default function Board({ roomId }) {
       const k = keyRef.current;
       const key = e.key.toLowerCase();
       const mod = e.ctrlKey || e.metaKey;
+      const viewing =
+        key === ' ' || key === 'escape' || (mod && ['0', '=', '+', '-'].includes(key));
+      if (k.readOnly && !viewing) return; // view only: no drawing or editing shortcuts
       if (key === ' ') {
         e.preventDefault();
         setSpaceHeld(true);
@@ -757,13 +976,65 @@ export default function Board({ roomId }) {
   // ---------- Layout ----------
 
   if (!identityLoaded) return <BoardSkeleton />;
+  if (status === 'invalid') return <PrivateNotice what="board" reason="invalid" />;
   if (status === 'denied') return <PrivateNotice what="board" />;
 
   let cursorClass = 'cursor-crosshair';
   if (panning) cursorClass = 'cursor-grabbing';
-  else if (spaceHeld || tool === 'pan' || mode === 'replay') cursorClass = 'cursor-grab';
+  else if (spaceHeld || tool === 'pan' || mode === 'replay' || readOnly)
+    cursorClass = 'cursor-grab';
   else if (tool === 'select') cursorClass = 'cursor-default';
   else if (tool === 'text' || tool === 'sticky') cursorClass = 'cursor-text';
+
+  // "+" buttons beside the selected node, flowchart shape or sticky note, so a map, a
+  // flowchart or a pros and cons list can be grown with the mouse or a finger, not only keys.
+  const addButtons = [];
+  if (mode === 'live' && selected && !readOnly && !editor && !dragging && !panning) {
+    const box = bounds(selected);
+    const [bx, by] = toScreen(box.x, box.y);
+    const bw = box.width * cam.zoom;
+    const bh = box.height * cam.zoom;
+    const right = [bx + bw + 18, by + bh / 2];
+    const below = [bx + bw / 2, by + bh + 18];
+    if (selected.tool === 'node') {
+      addButtons.push({
+        id: 'child',
+        at: right,
+        tip: 'Add a branch (Tab)',
+        run: () => addBranch(selected, 'child'),
+      });
+      if (selected.parent) {
+        addButtons.push({
+          id: 'sibling',
+          at: below,
+          tip: 'Add an idea at this level (Enter)',
+          run: () => addBranch(selected, 'sibling'),
+        });
+      }
+    } else if (LABELLED.has(selected.tool)) {
+      addButtons.push(
+        {
+          id: 'step-right',
+          at: right,
+          tip: 'Add a step to the right',
+          run: () => addStep(selected, 'right'),
+        },
+        {
+          id: 'step-below',
+          at: below,
+          tip: 'Add a step below',
+          run: () => addStep(selected, 'down'),
+        },
+      );
+    } else if (selected.tool === 'sticky') {
+      addButtons.push({
+        id: 'note-below',
+        at: below,
+        tip: 'Add a note below',
+        run: () => addNoteBelow(selected),
+      });
+    }
+  }
 
   const connected = status === 'connected' && synced;
   const editorScreen = editor?.x !== undefined ? toScreen(editor.x, editor.y) : null;
@@ -779,15 +1050,19 @@ export default function Board({ roomId }) {
   }
   const editorColor = editor?.color || color;
   const editorWidth = editor?.width || width;
-  const stickyColor = editor?.editingId
-    ? editorColor
+  const stickyColor = editor?.color
+    ? editor.color
     : color === INK_COLORS[0]
       ? STICKY_DEFAULT
       : color;
 
   // overflow-clip (not hidden) so focus or tooltips can never scroll the board sideways.
   return (
-    <div className="relative h-dvh w-full overflow-clip bg-cream select-none">
+    <div
+      className="relative h-dvh w-full overflow-clip bg-cream select-none"
+      onPointerMove={onBoardPointerMove}
+      onPointerLeave={onBoardPointerLeave}
+    >
       <canvas
         ref={canvasRef}
         className={`absolute inset-0 h-full w-full touch-none ${cursorClass}`}
@@ -795,7 +1070,6 @@ export default function Board({ roomId }) {
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
-        onPointerLeave={() => sharePresence({ cursor: null })}
         onDoubleClick={onDoubleClick}
         onContextMenu={(e) => e.preventDefault()}
         data-testid="board-canvas"
@@ -895,21 +1169,53 @@ export default function Board({ roomId }) {
         />
       )}
 
-      {mode === 'live' && room && synced && user && liveMarks.length === 0 && !editor && (
-        <EmptyBoardHint />
-      )}
+      {mode === 'live' &&
+        room &&
+        synced &&
+        user &&
+        !readOnly &&
+        liveMarks.length === 0 &&
+        !editor && <EmptyBoardHint />}
 
-      {/* Other people's cursors */}
+      {addButtons.map((b) => (
+        <div
+          key={b.id}
+          className="absolute z-20 -translate-x-1/2 -translate-y-1/2"
+          style={{ left: b.at[0], top: b.at[1] }}
+        >
+          <button
+            type="button"
+            onClick={b.run}
+            aria-label={b.tip}
+            data-tip={b.tip}
+            data-testid={`add-${b.id}`}
+            className="tip grid h-7 w-7 place-items-center rounded-full border border-line bg-paper text-primary shadow-card transition hover:scale-110 hover:bg-primary hover:text-white"
+          >
+            <Plus size={16} strokeWidth={2.4} />
+          </button>
+        </div>
+      ))}
+
+      {/* Other people's cursors. One that is outside our view is pinned to the nearest edge,
+          faded, so it is never simply gone. */}
       {mode === 'live' &&
         peers.map((p) => {
           if (!p.cursor) return null;
-          const [sx, sy] = toScreen(p.cursor.x, p.cursor.y);
+          const [px, py] = toScreen(p.cursor.x, p.cursor.y);
+          const vw = window.innerWidth; // the board fills the window
+          const vh = window.innerHeight;
+          const sx = vw ? Math.min(Math.max(px, 4), vw - 24) : px;
+          const sy = vh ? Math.min(Math.max(py, 4), vh - 40) : py;
+          const away = sx !== px || sy !== py;
           return (
             <div
               key={p.clientId}
-              className="pointer-events-none absolute left-0 top-0 z-20 transition-transform duration-75 ease-linear"
+              className={`pointer-events-none absolute left-0 top-0 z-40 transition-transform duration-75 ease-linear ${
+                away ? 'opacity-60' : ''
+              }`}
               style={{ transform: `translate(${sx}px, ${sy}px)` }}
               data-testid="peer-cursor"
+              data-away={away || undefined}
             >
               <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
                 <path d="M2 2l5 14 2-6 6-2z" fill={p.user.color} stroke="white" strokeWidth="1.5" />
@@ -934,13 +1240,34 @@ export default function Board({ roomId }) {
         onShare={share}
         copied={copied}
         saved={saved}
-        onSave={save}
+        onSave={saveBoard}
       />
 
-      {mode === 'live' && selected && (
+      {saveError && (
+        <p
+          className="absolute left-1/2 top-20 z-40 -translate-x-1/2 rounded-pill bg-red-50 px-3 py-1.5 text-12 font-medium text-red-700 shadow-card"
+          role="alert"
+        >
+          Could not save this board: {saveError}
+        </p>
+      )}
+
+      {slow && (
+        <p
+          className="pointer-events-none absolute left-1/2 top-20 z-30 -translate-x-1/2 rounded-pill bg-amber-50 px-3 py-1.5 text-12 font-medium text-amber-800 shadow-card"
+          role="status"
+          data-testid="board-slow"
+        >
+          {SLOW_MESSAGE}
+        </p>
+      )}
+
+      {mode === 'live' && selected && !readOnly && (
         <PropertiesPanel
           key={selected.id}
           mark={selected}
+          groupSize={selectedMarks.length}
+          onUngroup={ungroupSelected}
           onChange={updateSelected}
           onFront={() => updateSelected({ z: layerRange(liveMarks).max + 1 })}
           onBack={() => updateSelected({ z: layerRange(liveMarks).min - 1 })}
@@ -959,7 +1286,14 @@ export default function Board({ roomId }) {
         }`}
       >
         <div className="pointer-events-auto">
-          {mode === 'live' ? (
+          {mode === 'live' && readOnly ? (
+            <p
+              className="rounded-card border border-line bg-paper px-4 py-2.5 text-14 font-medium text-ink-soft shadow-float"
+              data-testid="view-only"
+            >
+              View only · drag to look around, or press Replay
+            </p>
+          ) : mode === 'live' ? (
             <Toolbar
               tool={tool}
               setTool={setTool}

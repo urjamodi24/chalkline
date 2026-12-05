@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { BringToFront, SendToBack, Trash2, X } from 'lucide-react';
+import { BringToFront, SendToBack, Trash2, Ungroup, X } from 'lucide-react';
 import { INK_COLORS, WIDTHS } from './Toolbar';
 
 const NAMES = {
@@ -29,7 +29,17 @@ function Section({ title, children }) {
  * Slide-out panel on the right for the selected mark: width, colour, opacity and layer.
  * Every change is sent as one update event, so it syncs, undoes and replays like a stroke.
  */
-export default function PropertiesPanel({ mark, onChange, onFront, onBack, onDelete, onClose }) {
+export default function PropertiesPanel({
+  mark,
+  groupSize = 1,
+  onUngroup,
+  onChange,
+  onFront,
+  onBack,
+  onDelete,
+  onClose,
+}) {
+  const grouped = groupSize > 1;
   // While dragging the opacity slider, show the value locally and send it once on release.
   const [draftOpacity, setDraftOpacity] = useState(null);
   const opacity = draftOpacity ?? mark.opacity ?? 1;
@@ -39,7 +49,7 @@ export default function PropertiesPanel({ mark, onChange, onFront, onBack, onDel
     }
     setDraftOpacity(null);
   };
-  const hasWidth = mark.tool !== 'sticky' && mark.tool !== 'node';
+  const hasWidth = !grouped && mark.tool !== 'sticky' && mark.tool !== 'node';
 
   return (
     <aside
@@ -48,7 +58,9 @@ export default function PropertiesPanel({ mark, onChange, onFront, onBack, onDel
       aria-label="Selection properties"
     >
       <div className="flex items-center justify-between px-4 pb-1 pt-3">
-        <p className="text-sm font-semibold text-stone-900">{NAMES[mark.tool] || 'Selection'}</p>
+        <p className="text-sm font-semibold text-stone-900">
+          {grouped ? `Group of ${groupSize}` : NAMES[mark.tool] || 'Selection'}
+        </p>
         <button
           type="button"
           onClick={onClose}
@@ -58,6 +70,22 @@ export default function PropertiesPanel({ mark, onChange, onFront, onBack, onDel
           <X size={16} />
         </button>
       </div>
+
+      {grouped && (
+        <Section title="Group">
+          <p className="mb-2 text-xs leading-relaxed text-stone-500">
+            Drag any piece to move them all. Alt + click picks one piece on its own.
+          </p>
+          <button
+            type="button"
+            onClick={onUngroup}
+            data-testid="prop-ungroup"
+            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-stone-200 py-2 text-xs font-medium text-stone-700 hover:bg-stone-50"
+          >
+            <Ungroup size={15} /> Ungroup
+          </button>
+        </Section>
+      )}
 
       {hasWidth && (
         <Section title={mark.tool === 'text' ? 'Size' : 'Stroke width'}>
@@ -153,7 +181,7 @@ export default function PropertiesPanel({ mark, onChange, onFront, onBack, onDel
           data-testid="prop-delete"
           className="flex w-full items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-medium text-red-600 hover:bg-red-50"
         >
-          <Trash2 size={15} /> Delete
+          <Trash2 size={15} /> {grouped ? 'Delete group' : 'Delete'}
         </button>
       </div>
     </aside>

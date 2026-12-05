@@ -2,17 +2,15 @@
 
 import { useCallback, useEffect } from 'react';
 import { supabase } from './supabase';
-import { useAuth } from './auth';
-import { useStored } from './localStore';
+import { readJson, scopedKey, useScope, useStored, writeJson } from './localStore';
 
 const NO_PROGRESS = {};
-const keyFor = (deckId) => `chalkline:progress:${deckId}`;
 
 /**
  * Your SM-2 state for each card in one deck, keyed by card id.
  *
- * The browser copy (localStorage) is what the page reads, so studying works offline
- * and for guests. When you are signed in it is also kept in Supabase:
+ * The browser copy (localStorage, one per account and one for guests) is what the page
+ * reads, so studying works offline and for guests. When you are signed in it is also kept in Supabase:
  * on open, newer rows from the account replace the browser copy and newer browser
  * entries are uploaded (that is how guest progress moves into a new account);
  * after each grade, the changed card is saved.
@@ -21,9 +19,10 @@ const keyFor = (deckId) => `chalkline:progress:${deckId}`;
  * @param {string} deckId
  */
 export function useProgress(deckId) {
-  const [progress, setLocal] = useStored(keyFor(deckId), NO_PROGRESS);
-  const { status, user } = useAuth();
-  const userId = status === 'signedIn' ? user.id : null;
+  const scope = useScope();
+  const key = scope === undefined ? null : scopedKey(`progress:${deckId}`, scope);
+  const [progress] = useStored(key, NO_PROGRESS);
+  const userId = scope || null;
 
   // Merge with the account's copy once per sign-in and deck.
   useEffect(() => {
@@ -35,7 +34,7 @@ export function useProgress(deckId) {
         .select('card_id, state')
         .eq('deck_id', deckId);
       if (cancelled || error) return;
-      const local = JSON.parse(localStorage.getItem(keyFor(deckId)) || '{}');
+      const local = readJson(scopedKey(`progress:${deckId}`, userId), {});
       const merged = { ...local };
       const remote = new Map(data.map((r) => [r.card_id, r.state]));
       for (const [cardId, state] of remote) {
@@ -50,17 +49,18 @@ export function useProgress(deckId) {
         )
         .map(([cardId, state]) => ({ deck_id: deckId, card_id: cardId, state, user_id: userId }));
       if (upload.length) await supabase.from('card_progress').upsert(upload);
-      if (!cancelled) setLocal(merged);
+      if (!cancelled) writeJson(scopedKey(`progress:${deckId}`, userId), merged);
     })();
     return () => {
       cancelled = true;
     };
-  }, [userId, deckId, setLocal]);
+  }, [userId, deckId]);
 
   const setProgress = useCallback(
     (next) => {
+      if (!key) return;
       const now = Date.now();
-      const before = JSON.parse(localStorage.getItem(keyFor(deckId)) || '{}');
+      const before = readJson(key, {});
       const stamped = {};
       const changed = [];
       for (const [cardId, s] of Object.entries(next)) {
@@ -71,7 +71,7 @@ export function useProgress(deckId) {
           stamped[cardId] = s;
         }
       }
-      setLocal(stamped);
+      writeJson(key, stamped);
       if (userId && supabase && changed.length) {
         supabase
           .from('card_progress')
@@ -87,7 +87,7 @@ export function useProgress(deckId) {
           .then(({ error }) => error && console.warn('Could not save progress', error.message));
       }
     },
-    [deckId, userId, setLocal],
+    [deckId, userId, key],
   );
 
   return [progress, setProgress];

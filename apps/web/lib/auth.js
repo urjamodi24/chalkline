@@ -2,6 +2,7 @@
 
 import { useSyncExternalStore } from 'react';
 import { supabase } from './supabase';
+import { migrateGuestData } from './guestData';
 
 /**
  * Who is signed in, shared by every component through one small store.
@@ -34,8 +35,21 @@ function start() {
     set({ status: 'disabled' });
     return;
   }
+  let migratedFor = null;
+  let migration = Promise.resolve();
   const apply = async (session) => {
     const user = session?.user ?? null;
+    // Move guest data into the account before pages read the account's own copy.
+    // Every caller waits for the same move, so nobody sees the account half-filled.
+    if (user && migratedFor !== user.id) {
+      migratedFor = user.id;
+      set({ session });
+      migration = migrateGuestData(user.id).catch((err) =>
+        console.warn('Could not move guest data', err),
+      );
+    }
+    if (!user) migratedFor = null;
+    if (user) await migration;
     set({ session, user, status: user ? 'signedIn' : 'signedOut' });
     if (user && state.profile?.id !== user.id) set({ profile: await loadProfile(user) });
     if (!user) set({ profile: null });

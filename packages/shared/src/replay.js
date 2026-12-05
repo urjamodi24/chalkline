@@ -101,6 +101,7 @@ export function boardAt(events, t = Infinity) {
 export function applyUpdate(mark, props) {
   const { move, ...rest } = props;
   const next = { ...mark, ...rest };
+  if (next.group === '') delete next.group;
   if (move) {
     const [dx, dy] = move;
     next.points = mark.points.map(([x, y, ...more]) => [x + dx, y + dy, ...more]);

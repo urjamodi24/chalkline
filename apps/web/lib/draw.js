@@ -269,13 +269,19 @@ export function drawMindMapEdges(ctx, marks) {
 }
 
 /**
- * Dashed box around the selected mark.
+ * Dashed box around the selected mark, or around every mark of a selected group.
  * @param {CanvasRenderingContext2D} ctx
- * @param {DrawEvent} s
+ * @param {DrawEvent | DrawEvent[]} s
  * @param {number} zoom
  */
 export function drawSelection(ctx, s, zoom) {
-  const box = bounds(s);
+  // One mark, or a group: one box around all of them.
+  const boxes = (Array.isArray(s) ? s : [s]).map(bounds);
+  const x1 = Math.min(...boxes.map((b) => b.x));
+  const y1 = Math.min(...boxes.map((b) => b.y));
+  const x2 = Math.max(...boxes.map((b) => b.x + b.width));
+  const y2 = Math.max(...boxes.map((b) => b.y + b.height));
+  const box = { x: x1, y: y1, width: x2 - x1, height: y2 - y1 };
   const pad = 6 / zoom;
   ctx.save();
   ctx.strokeStyle = '#4f46e5';

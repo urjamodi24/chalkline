@@ -1,157 +1,99 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { gradeQuestion } from '@chalkline/shared';
-import { supabase } from './supabase';
+import { SYNC_URL, protocolsFor } from './syncApi';
 
 /**
- * A live quiz over Supabase Realtime: one tutor (host) and any number of students
- * on the channel `live-quiz-<quiz id>`.
+ * A live quiz, run by the sync server at ws://…/live/<quiz id>.
  *
- * - Presence says who is in the room.
- * - The host broadcasts `state`: which question is showing, or that the quiz ended
- *   (with everyone's scores). It re-sends it whenever someone joins, so late joiners catch up.
- * - Students broadcast `answer` events; the host grades them as they arrive.
+ * The server keeps the quiz's state (which question is showing, everyone's answers), so a
+ * refresh or a dropped connection loses nothing, and it does the marking. Only the quiz's
+ * owner or creator can host; students only ever see questions without answers.
+ * See apps/sync/src/live.js for the messages.
  *
- * Questions themselves come from the quiz's shared document, so only ids travel here.
- */
-
-const channelName = (quizId) => `live-quiz-${quizId}`;
-const LOBBY = { status: 'lobby', index: -1, scores: null };
-
-/**
- * The tutor's side.
  * @param {string} quizId
- * @param {import('@chalkline/shared').Question[]} questions
- * @param {{ ignoreCase?: boolean, ignoreAccents?: boolean }} settings
+ * @param {'host' | 'student'} role
+ * @param {{ id: string, name: string, color: string } | null} me  students only; null until named
+ * @returns {{ connected: boolean, denied: boolean, state: any, error: string | null,
+ *             send: (msg: object) => void }}
  */
-export function useLiveHost(quizId, questions, settings) {
-  const [state, setStateRaw] = useState(LOBBY);
-  const [students, setStudents] = useState([]);
-  const [answers, setAnswers] = useState({}); // studentId -> questionId -> { response, correct, score }
+export function useLiveQuiz(quizId, role, me) {
   const [connected, setConnected] = useState(false);
-  const channelRef = useRef(null);
-  const stateRef = useRef(LOBBY);
-  const gradingRef = useRef({ questions, settings });
+  const [denied, setDenied] = useState(false);
+  const [state, setState] = useState(null);
+  // The quiz's look arrives in its own message, not with every state update.
+  const [theme, setTheme] = useState(null);
+  const [error, setError] = useState(null);
+  const wsRef = useRef(null);
+  const ready = role === 'host' || Boolean(me);
+  const meId = me?.id;
+  const meName = me?.name;
+  const meColor = me?.color;
 
   useEffect(() => {
-    gradingRef.current = { questions, settings };
-  }, [questions, settings]);
+    if (!ready) return;
+    let stopped = false;
+    let retry = 0;
+    let timer = null;
 
-  const broadcastState = useCallback((s) => {
-    channelRef.current?.send({ type: 'broadcast', event: 'state', payload: s });
+    const open = () => {
+      const ws = new WebSocket(`${SYNC_URL}/live/${quizId}`, protocolsFor(`quiz-${quizId}`));
+      wsRef.current = ws;
+      ws.onopen = () => {
+        retry = 0;
+        setConnected(true);
+        setError(null);
+        ws.send(
+          JSON.stringify(
+            role === 'host'
+              ? { type: 'hello', role }
+              : { type: 'hello', role, guestId: meId, name: meName, color: meColor },
+          ),
+        );
+      };
+      ws.onmessage = (e) => {
+        let msg;
+        try {
+          msg = JSON.parse(e.data);
+        } catch {
+          return;
+        }
+        if (msg.type === 'state') setState(msg);
+        else if (msg.type === 'theme') setTheme(msg.theme || null);
+        else if (msg.type === 'error') setError(msg.message);
+      };
+      ws.onclose = (e) => {
+        setConnected(false);
+        if (wsRef.current === ws) wsRef.current = null;
+        if (stopped) return;
+        if (e.code === 4403) {
+          setDenied(true);
+          return;
+        }
+        if (e.code >= 4400 && e.code < 4500) {
+          setError(e.reason || 'This live quiz link does not work.');
+          return;
+        }
+        // Try again, waiting a little longer each time (up to 10 seconds).
+        retry += 1;
+        timer = setTimeout(open, Math.min(10_000, 500 * 2 ** retry));
+      };
+    };
+    open();
+
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      wsRef.current?.close();
+      wsRef.current = null;
+      setConnected(false);
+    };
+  }, [quizId, role, ready, meId, meName, meColor]);
+
+  const send = useCallback((msg) => {
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
   }, []);
 
-  const setState = useCallback(
-    (s) => {
-      stateRef.current = s;
-      setStateRaw(s);
-      broadcastState(s);
-    },
-    [broadcastState],
-  );
-
-  useEffect(() => {
-    if (!supabase) return;
-    const channel = supabase.channel(channelName(quizId), {
-      config: { broadcast: { self: false }, presence: { key: 'host' } },
-    });
-    channelRef.current = channel;
-
-    channel.on('presence', { event: 'sync' }, () => {
-      const list = Object.entries(channel.presenceState())
-        .filter(([key]) => key !== 'host')
-        .map(([key, metas]) => ({ id: key, ...metas[0] }));
-      setStudents(list);
-    });
-    // Someone new joined: tell them where we are.
-    channel.on('presence', { event: 'join' }, ({ key }) => {
-      if (key !== 'host') broadcastState(stateRef.current);
-    });
-    channel.on('broadcast', { event: 'answer' }, ({ payload }) => {
-      const { studentId, questionId, response } = payload || {};
-      const q = gradingRef.current.questions.find((x) => x.id === questionId);
-      if (!studentId || !q) return;
-      const graded = gradeQuestion(q, response, gradingRef.current.settings);
-      setAnswers((prev) => {
-        if (prev[studentId]?.[questionId]) return prev; // first answer counts
-        return {
-          ...prev,
-          [studentId]: { ...prev[studentId], [questionId]: { response, ...graded } },
-        };
-      });
-    });
-    channel.subscribe(async (status) => {
-      if (status === 'SUBSCRIBED') {
-        setConnected(true);
-        await channel.track({ role: 'host' });
-        broadcastState(stateRef.current);
-      }
-    });
-    return () => {
-      supabase.removeChannel(channel);
-      channelRef.current = null;
-      setConnected(false);
-    };
-  }, [quizId, broadcastState]);
-
-  const start = () => setState({ status: 'question', index: 0, scores: null });
-  const next = () => {
-    const index = stateRef.current.index + 1;
-    if (index < questions.length) setState({ status: 'question', index, scores: null });
-  };
-  const finish = (scores) => setState({ status: 'ended', index: -1, scores });
-
-  return { connected, state, students, answers, start, next, finish };
-}
-
-/**
- * A student's side.
- * @param {string} quizId
- * @param {{ id: string, name: string, color: string } | null} me
- */
-export function useLiveStudent(quizId, me) {
-  const [state, setState] = useState(LOBBY);
-  const [hostHere, setHostHere] = useState(false);
-  const [connected, setConnected] = useState(false);
-  const [sent, setSent] = useState({}); // questionId -> response
-  const channelRef = useRef(null);
-
-  useEffect(() => {
-    if (!supabase || !me) return;
-    const channel = supabase.channel(channelName(quizId), {
-      config: { broadcast: { self: false }, presence: { key: me.id } },
-    });
-    channelRef.current = channel;
-    channel.on('broadcast', { event: 'state' }, ({ payload }) => payload && setState(payload));
-    channel.on('presence', { event: 'sync' }, () => {
-      setHostHere(Boolean(channel.presenceState().host));
-    });
-    channel.subscribe(async (status) => {
-      if (status === 'SUBSCRIBED') {
-        setConnected(true);
-        await channel.track({ role: 'student', name: me.name, color: me.color });
-      }
-    });
-    return () => {
-      supabase.removeChannel(channel);
-      channelRef.current = null;
-      setConnected(false);
-    };
-  }, [quizId, me]);
-
-  const answer = useCallback(
-    (questionId, response) => {
-      if (!me || sent[questionId] !== undefined) return;
-      channelRef.current?.send({
-        type: 'broadcast',
-        event: 'answer',
-        payload: { studentId: me.id, questionId, response },
-      });
-      setSent((s) => ({ ...s, [questionId]: response }));
-    },
-    [me, sent],
-  );
-
-  return { connected, hostHere, state, sent, answer };
+  return { connected, denied, state, theme, error, send };
 }
