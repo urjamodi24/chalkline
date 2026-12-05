@@ -3,11 +3,14 @@ import { test, expect } from '@playwright/test';
 test('a guest finds a deck template, tries it, copies it and edits the copy', async ({ page }) => {
   test.setTimeout(120_000);
   await page.goto('/');
-  await page
+  // A click while the page is still starting up can be lost, so try again until it opens.
+  const link = page
     .getByRole('navigation', { name: 'Main' })
-    .getByRole('link', { name: 'Templates' })
-    .click();
-  await expect(page).toHaveURL(/\/templates$/);
+    .getByRole('link', { name: 'Templates' });
+  await expect(async () => {
+    await link.click();
+    await expect(page).toHaveURL(/\/templates$/, { timeout: 5_000 });
+  }).toPass({ timeout: 30_000 });
 
   // Filter to flashcards and open Biology 101.
   await page.getByTestId('gallery-tab-deck').click();

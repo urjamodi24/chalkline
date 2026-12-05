@@ -220,7 +220,7 @@ test('choose-all, put-in-order and number questions are built and marked', async
   await page.getByTestId('add-order').click();
   for (const [i, text] of ['one', 'two', 'three'].entries()) {
     await card()
-      .getByLabel(`Item ${i + 1}`)
+      .getByLabel(`Item ${i + 1}`, { exact: true })
       .fill(text);
   }
 
