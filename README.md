@@ -5,7 +5,7 @@ by stroke, then turn it into flashcards and study them with spaced repetition.
 
 ![Two people on one board, with the properties panel open](docs/board.png)
 
-**Live demo:** _coming soon (Vercel)_
+**Live demo:** [chalkline-three.vercel.app](https://chalkline-three.vercel.app/)
 
 ## Features
 
