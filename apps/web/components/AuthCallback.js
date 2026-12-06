@@ -7,7 +7,7 @@ import { useAuth } from '@/lib/auth';
 import { safeNext } from './SignIn';
 
 /**
- * Where the email link and Google send people back to. The Supabase client
+ * Where the sign-in email link sends people back to. The Supabase client
  * finishes the sign-in from the URL by itself; this page waits for it, then moves on.
  */
 export default function AuthCallback() {

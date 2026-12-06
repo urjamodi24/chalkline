@@ -69,3 +69,9 @@ test('the speed round needs four different answers', async ({ page }) => {
   await page.getByTestId('game-speed').click();
   await expect(page.getByTestId('game-needs-more')).toContainText('different answers');
 });
+
+test('sign-in is by email link only, with no Google button', async ({ page }) => {
+  await page.goto('/login');
+  await expect(page.getByTestId('email-input')).toBeVisible();
+  await expect(page.getByText(/google/i)).toHaveCount(0);
+});

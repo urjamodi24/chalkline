@@ -37,6 +37,9 @@ on in Supabase, so pressing it shows "Google sign-in is not switched on yet".
 
 **Done when:** `/login` shows only the email form, and no page mentions Google sign-in.
 
+**Status (7 December 2026, local, not deployed):** fixed. The button, its icon and handler are
+gone; `e2e/regressions.spec.js` checks `/login` has no mention of Google.
+
 ## 2. Profile picture or avatar
 
 **Now:** the account button is a coloured circle with the first letter of the name
