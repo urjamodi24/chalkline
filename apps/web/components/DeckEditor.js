@@ -186,7 +186,7 @@ export default function DeckEditor({ deckId }) {
   const canEdit = ready && !readOnly;
 
   return (
-    <main className="mx-auto w-full max-w-4xl px-6 pb-20">
+    <main className="mx-auto w-full max-w-4xl px-4 pb-20 sm:px-6">
       <div className="flex flex-wrap items-center justify-between gap-3 pt-4">
         <input
           value={title}
@@ -195,9 +195,10 @@ export default function DeckEditor({ deckId }) {
           aria-label="Deck title"
           data-testid="deck-title"
           disabled={!canEdit}
-          className="min-w-0 flex-1 rounded-xl border border-transparent bg-transparent px-2 py-1 text-3xl font-semibold tracking-tight text-stone-900 outline-none placeholder:text-stone-300 hover:border-stone-200 focus:border-indigo-400"
+          className="w-full min-w-0 rounded-xl border border-transparent bg-transparent px-2 py-1 text-3xl font-semibold tracking-tight text-stone-900 outline-none placeholder:text-stone-300 hover:border-stone-200 focus:border-indigo-400 sm:w-auto sm:flex-1"
         />
-        <div className="flex items-center gap-2">
+        {/* On phones the buttons sit under the title and wrap, each on one line. */}
+        <div className="flex flex-wrap items-center gap-2 whitespace-nowrap">
           {canEdit && (
             <button
               type="button"
@@ -233,7 +234,13 @@ export default function DeckEditor({ deckId }) {
               cards.length === 0 ? 'pointer-events-none opacity-40' : ''
             }`}
           >
-            <GraduationCap size={17} /> Study {due > 0 ? `(${due} due)` : ''}
+            <GraduationCap size={17} /> Study
+            {due > 0 && (
+              <span className="rounded-full bg-white/20 px-1.5 text-xs" title={`${due} due`}>
+                {due}
+                <span className="hidden sm:inline"> due</span>
+              </span>
+            )}
           </Link>
         </div>
       </div>

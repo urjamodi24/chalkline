@@ -1,11 +1,12 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Plus, Trash2, LogOut, LayoutDashboard, LayoutTemplate } from 'lucide-react';
+import { Plus, Trash2, LogOut, LayoutDashboard, LayoutTemplate, X } from 'lucide-react';
 import { randomId } from '@chalkline/shared';
 import { useAuth } from '@/lib/auth';
+import { useMyItems } from '@/lib/localStore';
 import PageLoader from './Loader';
 import { createRoom, deleteRoom, leaveRoom, listMyRooms, updateRoom } from '@/lib/rooms';
 
@@ -18,13 +19,18 @@ const SHARING_FIELDS = {
   private: { visibility: 'private', link_access: 'edit' },
 };
 
+const rowClass =
+  'flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl border border-stone-200 bg-white p-3 pl-4 shadow-sm';
+const openClass =
+  'rounded-lg bg-stone-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-stone-700';
+const removeClass =
+  'grid h-8 w-8 place-items-center rounded-lg text-stone-400 hover:bg-red-50 hover:text-red-600';
+
+/** A board saved to an account (yours, or one you joined). */
 function BoardRow({ room, mine, onRename, onSharing, onRemove }) {
   const [title, setTitle] = useState(room.title);
   return (
-    <li
-      className="flex items-center gap-3 rounded-2xl border border-stone-200 bg-white p-3 pl-4 shadow-sm"
-      data-testid="board-row"
-    >
+    <li className={rowClass} data-testid="board-row">
       <LayoutDashboard className="shrink-0 text-stone-400" size={20} />
       <div className="min-w-0 flex-1">
         {mine ? (
@@ -46,22 +52,20 @@ function BoardRow({ room, mine, onRename, onSharing, onRemove }) {
         </p>
       </div>
       {mine && (
+        // On phones the sharing choice gets its own line under the name.
         <select
           value={sharingOf(room)}
           onChange={(e) => onSharing(SHARING_FIELDS[e.target.value])}
           aria-label="Who can open this board"
           data-testid="visibility-toggle"
-          className="rounded-lg border border-stone-200 bg-white px-2 py-1.5 text-xs font-medium text-stone-600 hover:bg-stone-50"
+          className="order-last w-full min-w-0 rounded-lg border border-stone-200 bg-white px-2 py-1.5 text-xs font-medium text-stone-600 hover:bg-stone-50 sm:order-none sm:w-auto"
         >
           <option value="edit">Anyone with the link can draw</option>
           <option value="view">Anyone with the link can view</option>
           <option value="private">Private: only you and people you add</option>
         </select>
       )}
-      <Link
-        href={`/b/${room.id}`}
-        className="rounded-lg bg-stone-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-stone-700"
-      >
+      <Link href={`/b/${room.id}`} className={openClass}>
         Open
       </Link>
       <button
@@ -69,7 +73,7 @@ function BoardRow({ room, mine, onRename, onSharing, onRemove }) {
         onClick={onRemove}
         aria-label={mine ? 'Delete board' : 'Remove from my boards'}
         title={mine ? 'Delete board' : 'Remove from my boards'}
-        className="grid h-8 w-8 place-items-center rounded-lg text-stone-400 hover:bg-red-50 hover:text-red-600"
+        className={removeClass}
       >
         {mine ? <Trash2 size={16} /> : <LogOut size={16} />}
       </button>
@@ -77,19 +81,51 @@ function BoardRow({ room, mine, onRename, onSharing, onRemove }) {
   );
 }
 
-/** The signed-in person's boards: the ones they made and the ones they joined. */
+/** A board opened in this browser but not saved to an account. */
+function LocalBoardRow({ item, onRemove }) {
+  return (
+    <li className={rowClass} data-testid="board-row" data-local="true">
+      <LayoutDashboard className="shrink-0 text-stone-400" size={20} />
+      <div className="min-w-0 flex-1">
+        <p className="truncate px-1 font-medium text-stone-900">{item.title || 'Untitled board'}</p>
+        <p className="px-1 text-xs text-stone-500">
+          In this browser · opened {new Date(item.openedAt).toLocaleDateString()}
+        </p>
+      </div>
+      <Link href={`/b/${item.id}`} className={openClass}>
+        Open
+      </Link>
+      <button
+        type="button"
+        onClick={onRemove}
+        aria-label="Remove from this list"
+        title="Remove from this list (the board itself is kept)"
+        className={removeClass}
+      >
+        <X size={16} />
+      </button>
+    </li>
+  );
+}
+
+/**
+ * The person's boards: the ones saved to their account (made or joined), plus the ones
+ * opened in this browser, so guests can find their boards again too.
+ */
 export default function MyBoards() {
   const { status, user } = useAuth();
+  const userId = status === 'signedIn' ? user.id : null;
   const router = useRouter();
+  const { items: localItems, forget } = useMyItems('boards');
   const [rooms, setRooms] = useState(null);
   const [error, setError] = useState('');
 
   const load = useCallback(async () => {
-    if (!user) return;
-    const { data, error: err } = await listMyRooms('board', user.id);
+    if (!userId) return;
+    const { data, error: err } = await listMyRooms('board', userId);
     if (err) setError(err.message);
     else setRooms(data);
-  }, [user]);
+  }, [userId]);
 
   useEffect(() => {
     // Loading from the database is the external system this effect syncs with.
@@ -97,11 +133,18 @@ export default function MyBoards() {
     load();
   }, [load]);
 
+  // Boards in this browser that are not already in the account list.
+  const localOnly = useMemo(() => {
+    if (!localItems) return localItems;
+    const saved = new Set((userId ? rooms || [] : []).map((r) => r.id));
+    return localItems.filter((d) => !saved.has(d.id));
+  }, [localItems, rooms, userId]);
+
   const newBoard = async () => {
     const id = randomId(10);
-    if (user) {
+    if (userId) {
       const { error: err } = await createRoom('board', id, '');
-      if (err) return setError(err.message);
+      if (err) return setError(`Could not save the new board to your account: ${err.message}`);
     }
     router.push(`/b/${id}`);
   };
@@ -112,8 +155,13 @@ export default function MyBoards() {
     load();
   };
 
+  const loading =
+    status === 'loading' || localOnly === undefined || (userId !== null && rooms === null);
+  const accountRooms = userId ? rooms || [] : [];
+  const empty = !loading && accountRooms.length === 0 && localOnly.length === 0;
+
   return (
-    <main className="mx-auto w-full max-w-4xl px-6 pb-16">
+    <main className="mx-auto w-full max-w-4xl px-4 pb-16 sm:px-6">
       <div className="flex flex-wrap items-end justify-between gap-4 pt-6">
         <div>
           <h1 className="text-3xl font-semibold tracking-tight text-stone-900">My boards</h1>
@@ -144,25 +192,22 @@ export default function MyBoards() {
         </p>
       )}
 
-      {status === 'signedOut' || status === 'disabled' ? (
-        <div className="mt-10 rounded-2xl border border-dashed border-stone-300 p-10 text-center text-stone-600">
-          {status === 'disabled' ? (
-            'Accounts are not set up yet, so boards are not saved to a list. Share links still work.'
-          ) : (
-            <>
-              <Link
-                href="/login?next=/boards"
-                className="font-medium text-indigo-600 hover:underline"
-              >
-                Sign in
-              </Link>{' '}
-              to keep a list of your boards on every device. You can still start a board as a guest.
-            </>
-          )}
-        </div>
-      ) : rooms === null ? (
+      {status === 'signedOut' && (
+        <p
+          className="mt-6 rounded-xl border border-indigo-100 bg-indigo-50 px-4 py-3 text-sm text-indigo-900"
+          data-testid="guest-boards-note"
+        >
+          These boards are saved, but listed in this browser only.{' '}
+          <Link href="/login?next=/boards" className="font-medium underline">
+            Sign in
+          </Link>{' '}
+          to keep the list on every device.
+        </p>
+      )}
+
+      {loading ? (
         <PageLoader label="Loading your boards…" className="min-h-[40vh]" />
-      ) : rooms.length === 0 ? (
+      ) : empty ? (
         <div className="mt-10 rounded-2xl border border-dashed border-stone-300 p-10 text-center text-stone-500">
           No boards yet. Start one, or open a board link someone shared with you.{' '}
           <Link
@@ -173,9 +218,9 @@ export default function MyBoards() {
           </Link>
         </div>
       ) : (
-        <ul className="mt-8 grid gap-3">
-          {rooms.map((r) => {
-            const mine = r.owner_id === user.id;
+        <ul className="mt-8 grid gap-3" data-testid="board-list">
+          {accountRooms.map((r) => {
+            const mine = r.owner_id === userId;
             return (
               <BoardRow
                 key={r.id}
@@ -184,14 +229,21 @@ export default function MyBoards() {
                 onRename={(title) => change(updateRoom(r.id, { title }))}
                 onSharing={(fields) => change(updateRoom(r.id, fields))}
                 onRemove={() => {
-                  if (!mine) return change(leaveRoom(r.id, user.id));
+                  if (!mine) {
+                    forget(r.id);
+                    return change(leaveRoom(r.id, userId));
+                  }
                   if (window.confirm('Delete this board and its replay for everyone?')) {
+                    forget(r.id);
                     change(deleteRoom(r.id));
                   }
                 }}
               />
             );
           })}
+          {localOnly.map((d) => (
+            <LocalBoardRow key={d.id} item={d} onRemove={() => forget(d.id)} />
+          ))}
         </ul>
       )}
     </main>

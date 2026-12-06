@@ -20,7 +20,7 @@ import { listMyEntries, listSharedWithMe, listStudentResults, setShared } from '
 function Card({ title, children, className = '', testId }) {
   return (
     <section
-      className={`rounded-3xl border border-stone-200 bg-white p-5 shadow-sm ${className}`}
+      className={`min-w-0 rounded-3xl border border-stone-200 bg-white p-5 shadow-sm ${className}`}
       data-testid={testId}
     >
       <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-stone-400">{title}</h2>
@@ -188,7 +188,7 @@ export default function Dashboard() {
       : activity[today]?.cards || 0;
 
   return (
-    <main className="mx-auto w-full max-w-5xl px-6 pb-20">
+    <main className="mx-auto w-full max-w-5xl px-4 pb-20 sm:px-6">
       <h1 className="pt-4 text-3xl font-semibold tracking-tight text-stone-900">Your progress</h1>
       <p className="mt-1 text-sm text-stone-500">
         Days are counted in your time zone ({timeZone}).
@@ -238,17 +238,17 @@ export default function Dashboard() {
 
         <Card title="Today's goal" testId="goal-card">
           <div className="flex items-center gap-4">
-            <div className="relative">
+            <div className="relative shrink-0">
               <GoalRing progress={progress} />
               <span className="absolute inset-0 grid place-items-center text-sm font-semibold text-stone-800">
                 {Math.round(progress * 100)}%
               </span>
             </div>
-            <div className="text-sm text-stone-600">
+            <div className="min-w-0 text-sm text-stone-600">
               <p data-testid="goal-today">
                 <strong className="text-stone-900">{doneToday}</strong> of {goal.goal} {goal.unit}
               </p>
-              <label className="mt-2 flex items-center gap-1.5">
+              <label className="mt-2 flex flex-wrap items-center gap-1.5">
                 Goal
                 <input
                   type="number"

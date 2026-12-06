@@ -6,12 +6,12 @@ import { addActivity } from './activity';
 
 /**
  * When someone signs in, whatever they did as a guest in this browser (study progress,
- * activity, goal, opened decks and quizzes, quiz scores, journal entries) moves into their
+ * activity, goal, opened boards, decks and quizzes, quiz scores, journal entries) moves into their
  * account once, and the guest copy is removed. So it cannot also end up in the next
  * account that signs in on this computer.
  */
 
-const GUEST_NAMES = ['decks', 'quizzes', 'activity', 'goal', 'quiz-results', 'journal'];
+const GUEST_NAMES = ['boards', 'decks', 'quizzes', 'activity', 'goal', 'quiz-results', 'journal'];
 
 /** Guest keys in this browser, e.g. 'chalkline:decks', 'chalkline:progress:<deck>'. */
 function guestKeys() {
@@ -44,7 +44,7 @@ export async function migrateGuestData(userId) {
     try {
       if (value === null) {
         // nothing to move
-      } else if (name === 'decks' || name === 'quizzes') {
+      } else if (name === 'boards' || name === 'decks' || name === 'quizzes') {
         writeJson(target, mergeLists(readJson(target, []), value));
       } else if (name.startsWith('progress:')) {
         // Newer state per card wins; the deck page uploads it to the account when opened.

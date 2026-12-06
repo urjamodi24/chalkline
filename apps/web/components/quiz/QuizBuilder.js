@@ -578,7 +578,7 @@ export default function QuizBuilder({ quizId }) {
     : '';
 
   return (
-    <main className="mx-auto w-full max-w-3xl px-6 pb-20">
+    <main className="mx-auto w-full max-w-3xl px-4 pb-20 sm:px-6">
       <input
         value={title}
         onChange={(e) => quiz.setMetaField('title', e.target.value.slice(0, 120))}
@@ -610,8 +610,8 @@ export default function QuizBuilder({ quizId }) {
         </p>
       )}
 
-      <section className="mt-5 grid gap-3 rounded-2xl border border-stone-200 bg-white p-4 shadow-sm sm:grid-cols-[1fr_auto]">
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-stone-700">
+      <section className="mt-5 grid min-w-0 gap-3 rounded-2xl border border-stone-200 bg-white p-4 shadow-sm sm:grid-cols-[1fr_auto]">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-2 text-sm text-stone-700">
           <label className="flex items-center gap-2">
             <input
               type="checkbox"
@@ -630,7 +630,7 @@ export default function QuizBuilder({ quizId }) {
             />
             Ignore accents (é = e)
           </label>
-          <label className="flex items-center gap-2">
+          <label className="flex min-w-0 flex-wrap items-center gap-2">
             Homework due
             <input
               type="datetime-local"
@@ -642,11 +642,12 @@ export default function QuizBuilder({ quizId }) {
                 )
               }
               data-testid="due-input"
-              className="rounded-lg border border-stone-200 px-2 py-1"
+              className="min-w-0 max-w-full rounded-lg border border-stone-200 px-2 py-1"
             />
           </label>
         </div>
-        <div className="flex gap-2">
+        {/* Wraps on phones instead of running off the screen. */}
+        <div className="flex flex-wrap gap-2 whitespace-nowrap">
           <button
             type="button"
             onClick={() => setCustomizing(true)}

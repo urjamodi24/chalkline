@@ -4,7 +4,7 @@ import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import { useAuth } from './auth';
 
 /**
- * Data kept in this browser: the decks and quizzes you opened, study progress, daily
+ * Data kept in this browser: the boards, decks and quizzes you opened, study progress, daily
  * activity, quiz results and journal entries.
  *
  * Each account has its own copy ("chalkline:u:<user id>:<name>"), and guests have theirs
@@ -89,8 +89,8 @@ export function useScopedStored(name, fallback) {
 const EMPTY = [];
 
 /**
- * Decks or quizzes this person created or opened in this browser, newest first.
- * @param {'decks' | 'quizzes'} kind
+ * Boards, decks or quizzes this person created or opened in this browser, newest first.
+ * @param {'boards' | 'decks' | 'quizzes'} kind
  */
 export function useMyItems(kind) {
   const scope = useScope();
@@ -99,8 +99,12 @@ export function useMyItems(kind) {
   const remember = useCallback(
     (id, title) => {
       if (!key) return;
-      const rest = readJson(key, []).filter((d) => d.id !== id);
-      writeJson(key, [{ id, title, openedAt: Date.now() }, ...rest].slice(0, 100));
+      const list = readJson(key, []);
+      const old = list.find((d) => d.id === id);
+      const rest = list.filter((d) => d.id !== id);
+      // Boards have no title of their own: keep the one already known.
+      const name = title === undefined ? (old?.title ?? '') : title;
+      writeJson(key, [{ id, title: name, openedAt: Date.now() }, ...rest].slice(0, 100));
     },
     [key],
   );

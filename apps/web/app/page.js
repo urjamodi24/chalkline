@@ -159,12 +159,12 @@ export default function Home() {
             aria-hidden="true"
           />
           <div className="mx-auto grid max-w-6xl items-center gap-12 px-4 pb-16 pt-12 sm:px-6 md:pt-20 lg:grid-cols-[1.05fr_1fr] lg:gap-16 lg:pb-24">
-            <div>
+            <div className="min-w-0">
               <span className="inline-flex items-center gap-2 rounded-pill border border-line bg-paper/80 px-3 py-1 text-12 font-medium text-ink-soft shadow-xs">
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
                 Free whiteboard for tutors and self-learners
               </span>
-              <h1 className="mt-6 font-display text-[40px] font-semibold leading-[1.08] tracking-tight text-ink [font-variation-settings:'SOFT'_100] sm:text-48 md:text-64">
+              <h1 className="mt-6 font-display text-[34px] font-semibold min-[400px]:text-[40px] leading-[1.08] tracking-tight text-ink [font-variation-settings:'SOFT'_100] sm:text-48 md:text-64">
                 Teach on a shared whiteboard.{' '}
                 <span className="relative whitespace-nowrap text-primary">
                   Replay every stroke

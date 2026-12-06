@@ -38,6 +38,7 @@ import PrivateNotice from './PrivateNotice';
 import HelpButton from './HelpButton';
 import { BoardSkeleton, EmptyBoardHint } from './BoardChrome';
 import { useSavedRoom } from '@/lib/useSavedRoom';
+import { useMyItems } from '@/lib/localStore';
 import { SLOW_MESSAGE, useSlow } from '@/lib/useSlow';
 
 const SHORTCUTS = {
@@ -105,6 +106,22 @@ export default function Board({ roomId }) {
     const err = await save();
     if (err) setSaveError(err);
   };
+
+  // Keep this board in "My boards" for this browser, so guests can find it again.
+  const { remember } = useMyItems('boards');
+  const isLive = status === 'connected' && synced;
+  useEffect(() => {
+    if (isLive) remember(roomId);
+  }, [isLive, roomId, remember]);
+
+  // Signed in and not saved yet: save it to the account without asking. The server only
+  // allows this for the browser that started the board; otherwise the Save button stays.
+  const triedAutoSave = useRef(false);
+  useEffect(() => {
+    if (saved !== false || !isLive || readOnly || triedAutoSave.current) return;
+    triedAutoSave.current = true;
+    save();
+  }, [saved, isLive, readOnly, save]);
 
   const [tool, setToolState] = useState('pen');
   const [color, setColor] = useState(INK_COLORS[0]);

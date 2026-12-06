@@ -54,8 +54,8 @@ export default function TopBar({
   const extra = people.length - shown.length;
 
   return (
-    <header className="pointer-events-none absolute inset-x-0 top-0 z-30 flex items-start justify-between gap-3 p-3">
-      <div className="pointer-events-auto flex items-center gap-3 rounded-card border border-line bg-paper/95 py-1.5 pl-1.5 pr-3 shadow-card backdrop-blur">
+    <header className="pointer-events-none absolute inset-x-0 top-0 z-30 flex items-start justify-between gap-2 p-3 sm:gap-3">
+      <div className="pointer-events-auto flex min-w-0 items-center gap-2 overflow-hidden rounded-card border border-line bg-paper/95 py-1.5 pl-1.5 pr-3 shadow-card backdrop-blur sm:gap-3">
         <Link href="/" className="flex items-center gap-2" aria-label="Chalkline home">
           <LogoMark />
           <span className="hidden font-semibold tracking-tight text-ink sm:inline">Chalkline</span>
@@ -74,7 +74,7 @@ export default function TopBar({
               className={`relative inline-flex h-2 w-2 rounded-full ${connected ? 'bg-emerald-500' : 'bg-amber-400'}`}
             />
           </span>
-          {connected ? 'Live' : 'Connecting…'}
+          <span className="sr-only sm:not-sr-only">{connected ? 'Live' : 'Connecting…'}</span>
         </span>
         <div className="flex -space-x-2" aria-label={`${people.length} people on this board`}>
           {shown.map((p) => (
@@ -88,7 +88,7 @@ export default function TopBar({
         </div>
       </div>
 
-      <div className="pointer-events-auto flex items-center gap-2">
+      <div className="pointer-events-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
         {saved === false && (
           <button
             type="button"

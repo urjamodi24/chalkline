@@ -87,18 +87,22 @@ function ToolButton({ active, label, shortcut, onClick, children, testId, ...res
   );
 }
 
-function Cluster({ children, label }) {
+function Cluster({ children, label, className = '' }) {
   return (
-    <div className="flex items-center gap-0.5 rail:flex-col" role="group" aria-label={label}>
+    <div
+      className={`flex items-center gap-0.5 rail:flex-col ${className}`}
+      role="group"
+      aria-label={label}
+    >
       {children}
     </div>
   );
 }
 
-function Divider() {
+function Divider({ className = '' }) {
   return (
     <div
-      className="mx-1.5 h-7 w-px bg-line rail:mx-0 rail:my-1.5 rail:h-px rail:w-7"
+      className={`mx-1.5 h-7 w-px shrink-0 bg-line rail:mx-0 rail:my-1.5 rail:h-px rail:w-7 ${className}`}
       aria-hidden="true"
     />
   );
@@ -376,8 +380,9 @@ export default function Toolbar({
           {simple('node', 'Mind map node', 'N', Network)}
           <TemplatesButton onTemplate={onTemplate} />
         </Cluster>
-        <Divider />
-        <Cluster label="History and colour">
+        {/* On phones Undo, Redo and colour come first, so they are on screen without scrolling. */}
+        <Divider className="max-md:-order-1" />
+        <Cluster label="History and colour" className="max-md:-order-2">
           <ToolButton
             label="Undo"
             shortcut="Ctrl+Z"
