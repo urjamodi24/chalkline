@@ -153,28 +153,71 @@ export async function insertRoom(db, { id, kind, ownerId, title }) {
   if (error) throw new Error(`claim ${id}: ${error.message}`);
 }
 
-/** Homework already handed in by this student for this quiz, if any. */
-export async function homeworkResult(db, userId, quizId) {
+/** Columns that only exist once migration 0006 (guest results) has been run. */
+const GUEST_COLUMNS_MISSING = new Set(['42703', 'PGRST204']);
+
+/**
+ * Homework already handed in for this quiz by a student (`{ userId }`) or a guest browser
+ * (`{ guestId }`), if any. Before migration 0006 guests never have one.
+ */
+export async function homeworkResult(db, who, quizId) {
+  const column = who.userId ? 'user_id' : 'guest_id';
   const { data, error } = await db
     .from('quiz_results')
     .select('score, total, responses, submitted_at')
-    .eq('user_id', userId)
+    .eq(column, who.userId || who.guestId)
     .eq('quiz_id', quizId)
     .eq('mode', 'homework')
     .order('submitted_at', { ascending: true })
     .limit(1)
     .maybeSingle();
+  if (error && !who.userId && GUEST_COLUMNS_MISSING.has(error.code)) return null;
   if (error) throw new Error(`result ${quizId}: ${error.message}`);
   return data;
 }
 
 /**
  * Saves a marked result. Only the server writes results, so students cannot pick their own score.
- * @returns {Promise<string | null>} an error message, or null
+ * @returns {Promise<string | null>} an error message, 'already-submitted', 'guests-off'
+ *   (a guest result before migration 0006), or null
  */
 export async function insertResult(db, row) {
   const { error } = await db.from('quiz_results').insert(row);
   if (!error) return null;
-  // 23505: the student already handed this homework in (unique index in migration 0004).
-  return error.code === '23505' ? 'already-submitted' : error.message;
+  // 23505: the student already handed this homework in (unique indexes in 0004 and 0006).
+  if (error.code === '23505') return 'already-submitted';
+  // No guest columns yet, or user_id is still required: migration 0006 has not been run.
+  if (row.guest_id && (GUEST_COLUMNS_MISSING.has(error.code) || error.code === '23502')) {
+    return 'guests-off';
+  }
+  return error.message;
+}
+
+/** Every saved attempt at a quiz, oldest first. For the quiz owner's results page. */
+export async function quizResults(db, quizId) {
+  const { data, error } = await db
+    .from('quiz_results')
+    .select('*')
+    .eq('quiz_id', quizId)
+    .order('submitted_at', { ascending: true })
+    .limit(2000);
+  if (error) throw new Error(`results ${quizId}: ${error.message}`);
+  return data;
+}
+
+/** Display names of accounts, by id. */
+export async function profileNames(db, ids) {
+  const unique = [...new Set(ids)].filter(Boolean);
+  if (!unique.length) return {};
+  const { data, error } = await db.from('profiles').select('id, display_name').in('id', unique);
+  if (error) throw new Error(`names: ${error.message}`);
+  return Object.fromEntries(data.map((p) => [p.id, p.display_name]));
+}
+
+/** Whether migration 0006 has been run, so guests' quiz results can be saved. */
+export async function guestResultsSupported(db) {
+  const { error } = await db.from('quiz_results').select('guest_id').limit(0);
+  if (!error) return true;
+  if (GUEST_COLUMNS_MISSING.has(error.code)) return false;
+  throw new Error(`guest results check: ${error.message}`);
 }

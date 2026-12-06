@@ -24,7 +24,7 @@ const NAME_MAX = 32;
  * @param {object} deps
  * @param {(quizId: string) => Promise<{ title: string, settings: object, questions: object[] }>} deps.loadQuiz
  * @param {(quizId: string, userId: string | null, key: string | null) => Promise<boolean>} deps.canHost
- * @param {(rows: object[]) => Promise<void>} deps.saveResults  signed-in students' results
+ * @param {(rows: object[]) => Promise<void>} deps.saveResults  students' results (accounts and named guests)
  */
 export function createLiveHub({ loadQuiz, canHost, saveResults }) {
   /** @type {Map<string, any>} */
@@ -145,11 +145,18 @@ export function createLiveHub({ loadQuiz, canHost, saveResults }) {
     s.index = -1;
     const rows = [];
     s.students.forEach((st, id) => {
-      if (!st.userId) return;
+      // Signed-in students are saved under their account, guests under their browser id
+      // and name (guests need migration 0006; until then their rows are refused and logged).
+      const who = st.userId
+        ? { user_id: st.userId }
+        : id.startsWith('g-')
+          ? { guest_id: id.slice(2), guest_name: st.name }
+          : null;
+      if (!who) return;
       const responses = {};
       s.answers.get(id)?.forEach((a, qid) => (responses[qid] = a.response));
       rows.push({
-        user_id: st.userId,
+        ...who,
         quiz_id: s.quizId,
         quiz_title: s.title || 'Live quiz',
         score: scoreOf(s, id),

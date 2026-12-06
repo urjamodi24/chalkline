@@ -192,6 +192,35 @@ export function rightAnswer(q) {
 }
 
 /**
+ * A student's answer written out, for the tutor's results page. Empty when not answered.
+ * Takes a response already passed through cleanResponses.
+ */
+export function responseText(q, r) {
+  if (r === undefined || r === null) return '';
+  switch (q.type) {
+    case 'mcq':
+      return Number.isInteger(r) && r >= 0 && r < q.options.length ? optionName(q, r) : '';
+    case 'truefalse':
+      return r ? 'True' : 'False';
+    case 'gap':
+      return String(r);
+    case 'match':
+      return q.pairs
+        .map((p, i) => (r[i] ? `${p[0]} = ${r[i]}` : null))
+        .filter(Boolean)
+        .join(', ');
+    case 'multi':
+      return r.map((i) => optionName(q, i)).join(', ');
+    case 'order':
+      return r.join(' → ');
+    case 'number':
+      return String(r);
+    default:
+      return '';
+  }
+}
+
+/**
  * Marks one response. Score is 0 to 1; match questions earn part of the point per pair.
  * @returns {{ correct: boolean, score: number }}
  */
@@ -315,4 +344,47 @@ export function cleanResponses(questions, responses) {
     }
   }
   return out;
+}
+
+/**
+ * The quiz maker's results: each question with its right answer, and each saved attempt
+ * with every answer written out and marked against the quiz as it is now.
+ * @param {{ title: string, questions: object[], settings: object }} quiz  from readQuiz
+ * @param {object[]} rows  quiz_results rows
+ * @param {Record<string, string>} names  display names by account id
+ */
+export function resultsView(quiz, rows, names) {
+  const questions = quiz.questions.map((q) => ({
+    id: q.id,
+    type: q.type,
+    prompt: q.prompt,
+    right: rightAnswer(q),
+  }));
+  const attempts = rows.map((r) => {
+    const responses = cleanResponses(quiz.questions, r.responses);
+    const graded = gradeQuiz(quiz.questions, responses, quiz.settings);
+    return {
+      id: r.id,
+      name: r.user_id ? names[r.user_id] || 'A student' : r.guest_name || 'Guest',
+      guest: !r.user_id,
+      mode: r.mode,
+      submittedAt: Date.parse(r.submitted_at),
+      late: Boolean(r.due_at && Date.parse(r.submitted_at) > Date.parse(r.due_at)),
+      // The score the student was given when they handed in. The ticks below are marked
+      // against the quiz as it is now, so they can differ if questions were edited since.
+      score: Number(r.score),
+      total: r.total,
+      answers: Object.fromEntries(
+        quiz.questions.map((q) => [
+          q.id,
+          {
+            text: responseText(q, responses[q.id]),
+            correct: graded.results[q.id].correct,
+            score: graded.results[q.id].score,
+          },
+        ]),
+      ),
+    };
+  });
+  return { title: quiz.title, questions, attempts };
 }

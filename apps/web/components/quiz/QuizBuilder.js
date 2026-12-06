@@ -5,6 +5,7 @@ import Link from 'next/link';
 import {
   ArrowDown,
   ArrowUp,
+  BarChart3,
   Check,
   CheckSquare,
   Hash,
@@ -673,6 +674,13 @@ export default function QuizBuilder({ quizId }) {
             }`}
           >
             <Radio size={16} /> Run live
+          </Link>
+          <Link
+            href={`/q/${quizId}/results`}
+            data-testid="quiz-results-link"
+            className="flex items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50"
+          >
+            <BarChart3 size={16} /> Results
           </Link>
         </div>
       </section>

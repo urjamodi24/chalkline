@@ -250,3 +250,58 @@ test('choose-all, put-in-order and number questions are built and marked', async
   await page.getByTestId('submit-quiz').click();
   await expect(page.getByTestId('quiz-result')).toContainText('3 / 3');
 });
+
+test("the tutor sees each student's answers on the results page", async ({ browser }) => {
+  const { accounts, guestResults } = await syncStatus();
+  test.skip(!accounts, 'results are only kept when the sync server has a database');
+  const quizId = `rs${Date.now().toString(36)}`;
+  const tutor = await (await browser.newContext()).newPage();
+  await buildQuiz(tutor, quizId);
+  await tutor.getByTestId('quiz-results-link').click();
+  await tutor.waitForURL(`**/q/${quizId}/results`);
+  await expect(tutor.getByTestId('results-empty')).toBeVisible();
+
+  // A guest hands it in under their name.
+  const student = await (await browser.newContext()).newPage();
+  await student.goto(`/q/${quizId}/take`);
+  const qs = student.getByTestId('take-question');
+  await expect(qs).toHaveCount(5);
+  await qs.nth(0).getByTestId('option-1').click(); // right
+  await qs.nth(1).getByTestId('option-false').click(); // wrong
+  await qs.nth(2).getByTestId('gap-input').fill('bist'); // wrong
+  await qs.nth(3).getByTestId('match-0').selectOption({ label: 'house' });
+  await qs.nth(3).getByTestId('match-1').selectOption({ label: 'tree' }); // right
+  await qs.nth(4).getByTestId('option-1').click(); // wrong
+  await student.getByTestId('guest-name').fill('Priya');
+  await expect(student.getByTestId('submit-quiz')).toHaveText('Hand in');
+  await student.getByTestId('submit-quiz').click();
+  await expect(student.getByTestId('quiz-result')).toContainText('2 / 5');
+  await expect(student.getByTestId('result-note')).toContainText(
+    guestResults ? 'Handed in as Priya' : 'guest answers cannot be kept yet',
+  );
+  // Guests are never shown the right answers, handed in or not.
+  await expect(student.getByText('Right answer')).toHaveCount(0);
+
+  // Students cannot open the results.
+  await student.goto(`/q/${quizId}/results`);
+  await expect(student.getByTestId('results-error')).toContainText('Only the person who made');
+
+  await tutor.getByRole('button', { name: 'Refresh' }).click();
+  if (!guestResults) {
+    // Migration 0006 not run: the guest's try is not kept, and they are told so.
+    await expect(tutor.getByTestId('results-empty')).toBeVisible();
+    return;
+  }
+  await expect(tutor.getByTestId('results-summary')).toContainText('1 attempt');
+  await expect(tutor.getByTestId('question-right-count').nth(0)).toHaveText('1 of 1 right');
+  await expect(tutor.getByTestId('question-right-count').nth(2)).toHaveText('0 of 1 right');
+  const row = tutor.getByTestId('student-result');
+  await expect(row).toContainText('Priya');
+  await expect(row).toContainText('guest');
+  await expect(row.getByTestId('student-score')).toContainText('2 / 5');
+  await row.locator('summary').click();
+  const gapAnswer = row.getByTestId('student-answer').nth(2);
+  await expect(gapAnswer).toContainText('bist');
+  await expect(gapAnswer).toContainText('Right answer: bin');
+  await expect(row.getByTestId('student-answer').nth(3)).toContainText('Haus = house, Baum = tree');
+});

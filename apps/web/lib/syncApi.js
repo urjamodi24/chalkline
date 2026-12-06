@@ -112,7 +112,18 @@ export function fetchQuiz(quizId) {
   return request(`/api/quiz/${quizId}`);
 }
 
-/** Hands in homework. The server marks it and, for signed-in students, saves the result. */
-export function submitQuiz(quizId, responses) {
-  return request(`/api/quiz/${quizId}/submit`, { method: 'POST', body: { responses } });
+/**
+ * Hands in homework. The server marks it and saves the result for signed-in students, and
+ * for guests who give their name (`guest`: { id, name }).
+ */
+export function submitQuiz(quizId, responses, guest = null) {
+  return request(`/api/quiz/${quizId}/submit`, {
+    method: 'POST',
+    body: guest ? { responses, guest } : { responses },
+  });
+}
+
+/** Every student's attempt, marked, for whoever made the quiz (its owner or this browser). */
+export function fetchQuizResults(quizId) {
+  return request(`/api/quiz/${quizId}/results`, { key: roomKey(`quiz-${quizId}`) });
 }

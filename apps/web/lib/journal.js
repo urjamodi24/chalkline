@@ -90,13 +90,18 @@ export async function namesFor(ids) {
   return Object.fromEntries((data || []).map((p) => [p.id, p.display_name]));
 }
 
-/** Homework and live results from students on quizzes you own. */
+/**
+ * Homework and live results from students on quizzes you own: from accounts and from
+ * guests who gave their name (migration 0006). Row level security limits it to your quizzes.
+ */
 export async function listStudentResults(userId) {
   if (!userId || !supabase) return [];
+  // '*' rather than a column list, so this still works before 0006 adds guest_name.
+  // "neq" alone would drop guest rows, whose user_id is null.
   const { data, error } = await supabase
     .from('quiz_results')
-    .select('quiz_id, quiz_title, score, total, mode, due_at, submitted_at, user_id')
-    .neq('user_id', userId)
+    .select('*')
+    .or(`user_id.is.null,user_id.neq.${userId}`)
     .order('submitted_at', { ascending: false })
     .limit(50);
   if (error) return [];
@@ -109,6 +114,6 @@ export async function listStudentResults(userId) {
     mode: r.mode,
     dueAt: r.due_at ? Date.parse(r.due_at) : null,
     submittedAt: Date.parse(r.submitted_at),
-    author: names[r.user_id] || 'A student',
+    author: r.user_id ? names[r.user_id] || 'A student' : r.guest_name || 'Guest',
   }));
 }

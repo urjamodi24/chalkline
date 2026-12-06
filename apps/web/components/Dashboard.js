@@ -355,12 +355,19 @@ export default function Dashboard() {
               ) : (
                 <ul className="grid gap-2">
                   {studentResults.slice(0, 15).map((r, i) => (
-                    <li key={i} className="flex items-center gap-3 text-sm">
-                      <span className="w-24 truncate font-medium text-stone-800">{r.author}</span>
-                      <span className="flex-1 truncate text-stone-600">{r.title}</span>
-                      <span className="font-mono tabular-nums text-stone-600">
-                        {r.score}/{r.total}
-                      </span>
+                    <li key={i}>
+                      <Link
+                        href={`/q/${r.quizId}/results`}
+                        className="-mx-2 flex items-center gap-3 rounded-lg px-2 py-1 text-sm hover:bg-stone-50"
+                        title="See their answers"
+                        data-testid="student-result-row"
+                      >
+                        <span className="w-24 truncate font-medium text-stone-800">{r.author}</span>
+                        <span className="flex-1 truncate text-stone-600">{r.title}</span>
+                        <span className="font-mono tabular-nums text-stone-600">
+                          {r.score}/{r.total}
+                        </span>
+                      </Link>
                     </li>
                   ))}
                 </ul>

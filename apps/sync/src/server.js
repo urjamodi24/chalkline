@@ -11,7 +11,8 @@
  *
  * It also runs live quizzes (ws://host/live/<quiz id>, see live.js) and a small HTTP API:
  *   GET  /api/quiz/<id>          a quiz's questions without the answers
- *   POST /api/quiz/<id>/submit   marks homework, saves the result for signed-in students
+ *   POST /api/quiz/<id>/submit   marks homework; saves it for signed-in students and named guests
+ *   GET  /api/quiz/<id>/results  every attempt, marked, for whoever made the quiz
  *   POST /api/claim              saves a room to the signed-in person's account
  *
  * Who may open or change what is decided in access.js; credentials are in keys.js.
@@ -28,7 +29,10 @@ import {
   adminClient,
   createSupabaseStore,
   findRoom,
+  guestResultsSupported,
   homeworkResult,
+  profileNames,
+  quizResults,
   insertResult,
   insertRoom,
   membersOf,
@@ -43,7 +47,14 @@ import {
   hashKey,
   keyMatches,
 } from './keys.js';
-import { cleanResponses, gradeQuiz, publicQuestion, readQuiz, rightAnswer } from './grading.js';
+import {
+  cleanResponses,
+  gradeQuiz,
+  publicQuestion,
+  readQuiz,
+  resultsView,
+  rightAnswer,
+} from './grading.js';
 import { createLiveHub } from './live.js';
 
 const MESSAGE_SYNC = 0;
@@ -339,6 +350,7 @@ const live = createLiveHub({
     if (!db) return;
     for (const row of rows) {
       const err = await insertResult(db, row);
+      if (err === 'guests-off') continue; // guest results need migration 0006
       if (err) console.error(`[live ${row.quiz_id}] save result: ${err}`);
     }
   },
@@ -408,7 +420,7 @@ async function getQuiz(req, res, quizId) {
   const quiz = readQuiz(doc);
   let submitted = null;
   if (db && userId) {
-    const prev = await homeworkResult(db, userId, quizId);
+    const prev = await homeworkResult(db, { userId }, quizId);
     if (prev) {
       submitted = {
         ...markedResult(quiz, prev.responses, { showAnswers: true }),
@@ -439,33 +451,89 @@ async function submitQuiz(req, res, quizId) {
   if (!quiz.questions.length) return json(res, 404, { error: 'This quiz has no questions.' });
   const responses = cleanResponses(quiz.questions, body.responses);
 
-  // Guests can try the quiz, but only see right and wrong: otherwise they could read the
-  // answers, then sign in and hand in a perfect score.
+  const row = {
+    quiz_id: quizId,
+    quiz_title: quiz.title || 'Untitled quiz',
+    responses,
+    mode: 'homework',
+    due_at: quiz.dueAt ? new Date(quiz.dueAt).toISOString() : null,
+  };
+
   if (!db || !userId) {
-    return json(res, 200, {
-      ...markedResult(quiz, responses, { showAnswers: !db }),
-      saved: false,
+    // A guest who gives their name hands it in, so the tutor sees it. Guests only see right
+    // and wrong, never the right answers: otherwise they could read the answers, then sign
+    // in and hand in a perfect score. Without a name it is a practice try.
+    const guest = cleanGuest(body.guest);
+    const practice = () =>
+      json(res, 200, { ...markedResult(quiz, responses, { showAnswers: !db }), saved: false });
+    if (!db || !guest) return practice();
+    if (await homeworkResult(db, { guestId: guest.id }, quizId)) {
+      return json(res, 409, { error: 'You have already handed in this quiz.' });
+    }
+    const marked = markedResult(quiz, responses, { showAnswers: false });
+    const err = await insertResult(db, {
+      ...row,
+      guest_id: guest.id,
+      guest_name: guest.name,
+      score: marked.score,
+      total: marked.total,
     });
+    if (err === 'guests-off') return practice(); // migration 0006 not run yet
+    if (err === 'already-submitted') {
+      return json(res, 409, { error: 'You have already handed in this quiz.' });
+    }
+    if (err) return json(res, 500, { error: `Your answers were marked but not saved: ${err}` });
+    return json(res, 200, { ...marked, saved: true, submittedAt: Date.now() });
   }
-  if (await homeworkResult(db, userId, quizId)) {
+
+  if (await homeworkResult(db, { userId }, quizId)) {
     return json(res, 409, { error: 'You have already handed in this quiz.' });
   }
   const marked = markedResult(quiz, responses, { showAnswers: true });
   const err = await insertResult(db, {
+    ...row,
     user_id: userId,
-    quiz_id: quizId,
-    quiz_title: quiz.title || 'Untitled quiz',
     score: marked.score,
     total: marked.total,
-    responses,
-    mode: 'homework',
-    due_at: quiz.dueAt ? new Date(quiz.dueAt).toISOString() : null,
   });
   if (err === 'already-submitted') {
     return json(res, 409, { error: 'You have already handed in this quiz.' });
   }
   if (err) return json(res, 500, { error: `Your answers were marked but not saved: ${err}` });
   return json(res, 200, { ...marked, saved: true, submittedAt: Date.now() });
+}
+
+/** A guest's browser id and name, or null when either is missing or not allowed. */
+function cleanGuest(guest) {
+  if (!guest || typeof guest !== 'object') return null;
+  const id = typeof guest.id === 'string' ? guest.id : '';
+  const name = typeof guest.name === 'string' ? guest.name.trim().slice(0, 40) : '';
+  return /^[A-Za-z0-9_-]{6,40}$/.test(id) && name ? { id, name } : null;
+}
+
+/**
+ * Every attempt at a quiz, each answer marked and written out, for whoever made the quiz:
+ * its owner, or the browser that started it. Students never get this.
+ */
+async function quizResultsFor(req, res, quizId) {
+  const { token, key } = credentialsFromHeaders(req);
+  const name = `quiz-${quizId}`;
+  const userId = await userFromToken(db, token);
+  // Only reads the creator's key: asking for results must never make you the creator, and
+  // old quizzes without a key are not open here, because results name the students.
+  const [keyHash, room] = await Promise.all([store.loadKeyHash(name), findRoom(db, name)]);
+  const isOwner = Boolean(room && userId && room.owner_id === userId);
+  if (!isOwner && !(keyHash && keyMatches(key, keyHash))) {
+    return json(res, 403, { error: 'Only the person who made this quiz can see its results.' });
+  }
+  const quiz = readQuiz(await loadDoc(name));
+  if (!db) return json(res, 200, { ...resultsView(quiz, [], {}), accounts: false });
+  const rows = await quizResults(db, quizId);
+  const names = await profileNames(
+    db,
+    rows.map((r) => r.user_id),
+  );
+  return json(res, 200, { ...resultsView(quiz, rows, names), accounts: true });
 }
 
 async function claim(req, res) {
@@ -511,16 +579,24 @@ const server = http.createServer(async (req, res) => {
   }
   if (tooManyRequests(clientIp(req))) return json(res, 429, { error: 'Too many requests.' });
   try {
-    const quiz = url.pathname.match(/^\/api\/quiz\/([^/]+)(\/submit)?$/);
+    const quiz = url.pathname.match(/^\/api\/quiz\/([^/]+)(\/submit|\/results)?$/);
     if (quiz && validId(quiz[1])) {
       if (!quiz[2] && req.method === 'GET') return await getQuiz(req, res, quiz[1]);
-      if (quiz[2] && req.method === 'POST') return await submitQuiz(req, res, quiz[1]);
+      if (quiz[2] === '/submit' && req.method === 'POST')
+        return await submitQuiz(req, res, quiz[1]);
+      if (quiz[2] === '/results' && req.method === 'GET')
+        return await quizResultsFor(req, res, quiz[1]);
     }
     if (url.pathname === '/api/claim' && req.method === 'POST') return await claim(req, res);
     if (url.pathname === '/api/status' && req.method === 'GET') {
       // Room keys need migration 0004; asking for one finds out whether it has been run.
       await store.loadKeyHash('status-check');
-      return json(res, 200, { accounts: Boolean(db), keys: store.keysSupported !== false });
+      // Guest quiz results need migration 0006.
+      return json(res, 200, {
+        accounts: Boolean(db),
+        keys: store.keysSupported !== false,
+        guestResults: db ? await guestResultsSupported(db) : false,
+      });
     }
     return json(res, 404, { error: 'Not found.' });
   } catch (err) {

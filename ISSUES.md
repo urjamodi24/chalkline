@@ -239,6 +239,20 @@ Also:
 
 **Done when:** a tutor can open a quiz and see what every student answered on every question.
 
+**Status (7 December 2026, local, not deployed):** fixed, except CSV download.
+
+- New page `/q/<id>/results` (a "Results" button in the quiz builder; rows under "Your students"
+  on Progress link to it). It shows how each question went across the class, and each
+  attempt with every answer, ticks, part marks and the right answer. Only the quiz owner or
+  the browser that made the quiz can open it (`GET /api/quiz/<id>/results` on the sync
+  server; it never makes the asker the quiz creator).
+- Guests who type their name hand in homework, and guests in a live quiz are saved too.
+  Guests still never see the right answers.
+- **Needs migration
+  [`0006_guest_quiz_results.sql`](supabase/migrations/0006_guest_quiz_results.sql)** for guest
+  results. Until it is run, guests get a practice try, as before, and are told why.
+  `/api/status` reports `guestResults`.
+
 ## 8. Tour for first-time users
 
 **Now:** there is a Help button ([HelpButton.js](apps/web/components/HelpButton.js)) but no

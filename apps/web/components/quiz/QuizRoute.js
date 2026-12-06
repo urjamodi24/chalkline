@@ -6,12 +6,19 @@ import QuizBuilder from './QuizBuilder';
 import TakeQuiz from './TakeQuiz';
 import HostLive from './HostLive';
 import StudentLive from './StudentLive';
+import QuizResults from './QuizResults';
 import PrivateNotice from '../PrivateNotice';
 import { isValidRoomId } from '@/lib/syncApi';
 
-const SCREENS = { edit: QuizBuilder, take: TakeQuiz, host: HostLive, live: StudentLive };
+const SCREENS = {
+  edit: QuizBuilder,
+  take: TakeQuiz,
+  host: HostLive,
+  live: StudentLive,
+  results: QuizResults,
+};
 
-/** Reads the quiz id from the URL and shows the builder, homework, or a live screen. */
+/** Reads the quiz id from the URL and shows the builder, homework, a live screen or results. */
 export default function QuizRoute({ mode = 'edit' }) {
   const { quizId } = useParams();
   const Screen = SCREENS[mode];

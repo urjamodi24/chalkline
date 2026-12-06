@@ -206,3 +206,74 @@ test.describe('phone flows (390px)', () => {
     await expect(page.getByTestId('submit-quiz')).toBeVisible();
   });
 });
+
+test.describe('quiz results on a phone (360px)', () => {
+  test.use({ viewport: { width: 360, height: 740 }, isMobile: true, hasTouch: true });
+
+  // The server reply is stubbed here, so the page can be checked with attempts in it even
+  // where guest results are not switched on. quizzes.spec.js covers the real server.
+  const reply = {
+    title: 'German check',
+    accounts: true,
+    questions: [
+      { id: 'a', type: 'mcq', prompt: 'der Hund means…', right: 'the dog' },
+      { id: 'b', type: 'match', prompt: 'Match them', right: 'Haus = house, Baum = tree' },
+    ],
+    attempts: [
+      {
+        id: 'r1',
+        name: 'Priya Shah',
+        guest: true,
+        mode: 'homework',
+        submittedAt: Date.parse('2026-12-07T09:00:00Z'),
+        late: true,
+        score: 1.5,
+        total: 2,
+        answers: {
+          a: { text: 'the dog', correct: true, score: 1 },
+          b: { text: 'Haus = house, Baum = house', correct: false, score: 0.5 },
+        },
+      },
+      {
+        id: 'r2',
+        name: 'Ben',
+        guest: false,
+        mode: 'live',
+        submittedAt: Date.parse('2026-12-07T10:00:00Z'),
+        late: false,
+        score: 0,
+        total: 2,
+        answers: {
+          a: { text: '', correct: false, score: 0 },
+          b: { text: '', correct: false, score: 0 },
+        },
+      },
+    ],
+  };
+
+  test('every answer is shown, and the page fits the screen', async ({ page }) => {
+    await page.route('**/api/quiz/*/results', (route) => route.fulfill({ json: reply }));
+    await page.goto(`/q/mobr${Date.now().toString(36)}/results`);
+    await expect(page.getByTestId('results-summary')).toHaveText('2 attempts · average 38%');
+    await expect(page.getByTestId('question-right-count')).toHaveText([
+      '1 of 2 right',
+      '0 of 2 right',
+    ]);
+    const priya = page.getByTestId('student-result').filter({ hasText: 'Priya Shah' });
+    await expect(priya).toContainText('late');
+    await priya.locator('summary').tap();
+    await expect(priya.getByTestId('student-answer').nth(1)).toContainText(
+      'Haus = house, Baum = house',
+    );
+    await expect(priya.getByTestId('student-answer').nth(1)).toContainText('50% right');
+    await expect(priya.getByTestId('student-answer').nth(1)).toContainText(
+      'Right answer: Haus = house, Baum = tree',
+    );
+    const ben = page.getByTestId('student-result').filter({ hasText: 'Ben' });
+    await ben.locator('summary').tap();
+    await expect(ben.getByTestId('student-answer').first()).toContainText('No answer');
+    await page.screenshot({ path: 'test-results/mobile/flow-quiz-results.png', fullPage: true });
+    const report = await overflowReport(page, 360);
+    expect(report.offenders).toEqual([]);
+  });
+});

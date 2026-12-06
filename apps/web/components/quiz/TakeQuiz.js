@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { CalendarClock, CheckCircle2, XCircle } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
+import { useIdentity } from '@/lib/identity';
 import { saveResult } from '@/lib/results';
 import { fetchQuiz, submitQuiz } from '@/lib/syncApi';
 import { useNow } from '@/lib/useNow';
@@ -34,10 +35,13 @@ function DueBadge({ dueAt, at }) {
  * Homework: answer every question, hand it in once, see the result.
  * The questions come from the server without their answers, and the server does the
  * marking, so nobody can read the answers or choose their own score. Signed-in students
- * hand in once; guests can try it, but only see right and wrong.
+ * hand in once. Guests who give their name hand in too (the tutor sees it under that
+ * name); without a name it is a practice try. Guests only see right and wrong.
  */
 export default function TakeQuiz({ quizId }) {
   const { status, user } = useAuth();
+  const [identity, setIdentityName] = useIdentity();
+  const [guestName, setGuestName] = useState(null); // null: not typed yet
   const [quiz, setQuiz] = useState(null); // { title, dueAt, questions, submitted, accounts }
   const [loadError, setLoadError] = useState(null);
   const [responses, setResponses] = useState({});
@@ -84,6 +88,9 @@ export default function TakeQuiz({ quizId }) {
 
   const answered = quiz.questions.filter((q) => isAnswered(q, responses[q.id])).length;
   const signedIn = status === 'signedIn';
+  // Guests can hand in under a name when the server keeps results (accounts are on).
+  const asksName = !signedIn && quiz.accounts && status !== 'disabled';
+  const name = (guestName ?? (asksName ? identity?.name : '') ?? '').trim();
 
   const submit = async () => {
     const missing = quiz.questions.length - answered;
@@ -97,7 +104,13 @@ export default function TakeQuiz({ quizId }) {
     }
     setSending(true);
     setError(null);
-    const { data, error: err } = await submitQuiz(quizId, responses);
+    // The guest's name and browser id are kept, so boards and quizzes know them next time.
+    const guest = asksName && name ? setIdentityName(name) : null;
+    const { data, error: err } = await submitQuiz(
+      quizId,
+      responses,
+      guest && { id: guest.id, name: guest.name },
+    );
     setSending(false);
     if (err) {
       setError(err);
@@ -130,15 +143,16 @@ export default function TakeQuiz({ quizId }) {
         <div className="mt-2 flex flex-wrap items-center gap-3 text-sm text-stone-500">
           <span>{quiz.questions.length} questions</span>
           <DueBadge dueAt={quiz.dueAt} at={submittedAt ?? now} />
-          {!signedIn && quiz.accounts && status !== 'disabled' && (
+          {asksName && !result && (
             <span>
+              Add your name below to hand it in, or{' '}
               <Link
                 href={`/login?next=/q/${quizId}/take`}
                 className="font-medium text-indigo-600 hover:underline"
               >
-                Sign in
-              </Link>{' '}
-              so your tutor sees your score.
+                sign in
+              </Link>
+              .
             </span>
           )}
         </div>
@@ -155,10 +169,14 @@ export default function TakeQuiz({ quizId }) {
             </p>
             <p className="mt-2 text-sm text-indigo-800" data-testid="result-note">
               {result.saved || quiz.submitted
-                ? 'Handed in. Your tutor can see this score.'
-                : quiz.accounts
-                  ? 'This was a practice try: sign in to hand it in to your tutor.'
-                  : 'Marked in this browser.'}
+                ? signedIn
+                  ? 'Handed in. Your tutor can see your answers and score.'
+                  : `Handed in as ${name || 'a guest'}. Your tutor can see your answers and score.`
+                : !quiz.accounts
+                  ? 'Marked in this browser.'
+                  : asksName && name
+                    ? 'This was a practice try: guest answers cannot be kept yet, so sign in to hand it in to your tutor.'
+                    : 'This was a practice try: add your name or sign in to hand it in to your tutor.'}
             </p>
           </section>
         )}
@@ -217,6 +235,22 @@ export default function TakeQuiz({ quizId }) {
           </p>
         )}
 
+        {!result && asksName && (
+          <label className="mt-6 block rounded-2xl border border-stone-200 bg-white p-4 text-sm text-stone-700 shadow-sm">
+            <span className="font-medium">Your name</span>{' '}
+            <span className="text-stone-500">so your tutor knows whose answers these are</span>
+            <input
+              value={guestName ?? identity?.name ?? ''}
+              onChange={(e) => setGuestName(e.target.value)}
+              maxLength={40}
+              placeholder="e.g. Priya S."
+              autoComplete="name"
+              data-testid="guest-name"
+              className="mt-2 w-full rounded-xl border border-stone-300 px-3 py-2 text-base outline-none focus:border-indigo-500"
+            />
+          </label>
+        )}
+
         {!result && (
           <div className="mt-6 flex items-center justify-between gap-3">
             <span className="text-sm text-stone-500">
@@ -231,7 +265,7 @@ export default function TakeQuiz({ quizId }) {
             >
               {sending
                 ? 'Handing in…'
-                : signedIn || !quiz.accounts
+                : signedIn || !quiz.accounts || name
                   ? 'Hand in'
                   : 'Check my answers'}
             </button>

@@ -11,6 +11,8 @@ import {
   normalize,
   publicQuestion,
   readQuiz,
+  responseText,
+  resultsView,
 } from './grading.js';
 import { createLiveHub } from './live.js';
 
@@ -112,6 +114,64 @@ describe('keys', () => {
 });
 
 describe('grading', () => {
+  test('builds the tutor results: names, answers, right answers and late hand-ins', () => {
+    const quiz = { title: 'German', settings: {}, questions: [mcq, gap] };
+    const rows = [
+      {
+        id: 'r1',
+        user_id: 'u-ben',
+        mode: 'homework',
+        score: 2,
+        total: 2,
+        responses: { q1: 1, q3: ' BIN ' },
+        submitted_at: '2026-12-01T10:00:00Z',
+        due_at: '2026-12-02T10:00:00Z',
+      },
+      {
+        id: 'r2',
+        user_id: null,
+        guest_id: 'cara-browser-1',
+        guest_name: 'Cara',
+        mode: 'live',
+        score: 0,
+        total: 2,
+        responses: { q1: 0, junk: 'x' },
+        submitted_at: '2026-12-03T10:00:00Z',
+        due_at: '2026-12-02T10:00:00Z',
+      },
+    ];
+    const view = resultsView(quiz, rows, { 'u-ben': 'Ben' });
+    assert.deepEqual(
+      view.questions.map((q) => q.right),
+      ['4', 'bin'],
+    );
+    const [ben, cara] = view.attempts;
+    assert.equal(ben.name, 'Ben');
+    assert.equal(ben.guest, false);
+    assert.equal(ben.late, false);
+    assert.deepEqual(ben.answers.q3, { text: ' BIN ', correct: true, score: 1 });
+    assert.equal(cara.name, 'Cara');
+    assert.equal(cara.guest, true);
+    assert.equal(cara.late, true);
+    assert.deepEqual(cara.answers.q1, { text: '3', correct: false, score: 0 });
+    assert.deepEqual(cara.answers.q3, { text: '', correct: false, score: 0 });
+    assert.equal('junk' in cara.answers, false);
+  });
+
+  test('writes out a student answer for the tutor', () => {
+    assert.equal(responseText(mcq, 1), '4');
+    assert.equal(responseText(tf, false), 'False');
+    assert.equal(responseText(gap, 'bist'), 'bist');
+    assert.equal(responseText(match, { 0: 'house', 1: 'tree' }), 'Haus = house, Baum = tree');
+    assert.equal(responseText(match, { 1: 'house' }), 'Baum = house');
+    const multi = { type: 'multi', options: ['2', '3', '4'], answers: [0, 1] };
+    assert.equal(responseText(multi, [0, 2]), '2, 4');
+    assert.equal(responseText({ type: 'order', items: ['a', 'b'] }, ['b', 'a']), 'b → a');
+    assert.equal(responseText({ type: 'number', answer: 5 }, 4.5), '4.5');
+    assert.equal(responseText(mcq, undefined), '');
+    assert.equal(responseText(mcq, 7), '');
+  });
+
   test('agrees with the shared package', () => {
     for (const q of [mcq, tf, gap]) {
       for (const r of [0, 1, true, false, 'bin', ' BIN ', 'bist', null]) {
@@ -333,6 +393,20 @@ describe('live quizzes', () => {
     assert.equal(saved[0].user_id, 'u-ben');
     assert.equal(saved[0].score, 1);
     assert.equal(saved[0].total, 2);
+  });
+
+  test('a guest in a live quiz is saved with their name, so the tutor sees their answers', async () => {
+    const { h, saved } = hub();
+    const tutor = await join(h, 'host', { key: 'tutor-key' });
+    const cara = await join(h, 'student', { guestId: 'cara-browser-1', name: 'Cara' });
+    await tutor.say({ type: 'start' });
+    await cara.say({ type: 'answer', questionId: 'q1', response: 0 });
+    await tutor.say({ type: 'finish' });
+    assert.equal(saved.length, 1);
+    assert.equal(saved[0].user_id, undefined);
+    assert.equal(saved[0].guest_id, 'cara-browser-1');
+    assert.equal(saved[0].guest_name, 'Cara');
+    assert.deepEqual(saved[0].responses, { q1: 0 });
   });
 
   test('joining after the end is not taking part', async () => {

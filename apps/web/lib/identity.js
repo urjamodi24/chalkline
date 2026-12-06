@@ -30,7 +30,7 @@ function subscribe(onChange) {
 /**
  * Who is drawing. Signed-in people use their account id, name and colour.
  * Guests pick a name, and we keep a random id and colour for them in localStorage.
- * @returns {[{ id: string, name: string, color: string } | null, (name: string) => void, boolean]}
+ * @returns {[{ id: string, name: string, color: string } | null, (name: string) => { id: string, name: string, color: string }, boolean]}
  *   the user (null until named), a function to set the name, and whether storage has been read yet
  */
 export function useIdentity() {
@@ -59,6 +59,7 @@ export function useIdentity() {
       };
       localStorage.setItem(KEY, JSON.stringify(next));
       window.dispatchEvent(new Event(CHANGE));
+      return next;
     },
     [user],
   );
