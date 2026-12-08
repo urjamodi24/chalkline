@@ -14,6 +14,7 @@
  *   POST /api/quiz/<id>/submit   marks homework; saves it for signed-in students and named guests
  *   GET  /api/quiz/<id>/results  every attempt, marked, for whoever made the quiz
  *   POST /api/claim              saves a room to the signed-in person's account
+ *   GET  /api/emails/off         the unsubscribe link in tutors' emails (POST turns them off)
  *
  * Who may open or change what is decided in access.js; credentials are in keys.js.
  */
@@ -56,6 +57,14 @@ import {
   rightAnswer,
 } from './grading.js';
 import { createLiveHub } from './live.js';
+import {
+  DIGEST_EVERY_MS,
+  checkUnsubscribeToken,
+  emailSettings,
+  sendJournalDigests,
+  turnOffJournalEmails,
+  unsubscribePage,
+} from './emails.js';
 
 const MESSAGE_SYNC = 0;
 const MESSAGE_AWARENESS = 1;
@@ -370,6 +379,70 @@ function json(res, status, body) {
   res.end(JSON.stringify(body));
 }
 
+function html(res, status, body) {
+  res.writeHead(status, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'",
+    'Referrer-Policy': 'no-referrer',
+  });
+  res.end(body);
+}
+
+// ---------- Emails to tutors ----------
+
+const mail = emailSettings();
+let mailer = null;
+if (db && !mail.missing.length) {
+  const nodemailer = (await import('nodemailer')).default;
+  mailer = nodemailer.createTransport({
+    service: 'gmail',
+    auth: { user: mail.user, pass: mail.pass },
+  });
+  let warned = false;
+  const round = async () => {
+    try {
+      const { sent, failed, off } = await sendJournalDigests({
+        db,
+        send: (m) => mailer.sendMail(m),
+        settings: mail,
+      });
+      if (off && !warned) console.warn(`Journal emails waiting: ${off}`);
+      warned = Boolean(off);
+      if (sent || failed) console.log(`Journal emails: ${sent} sent, ${failed} failed`);
+    } catch (err) {
+      console.error('journal emails', err.message);
+    }
+  };
+  setTimeout(round, 60_000).unref();
+  setInterval(round, DIGEST_EVERY_MS).unref();
+  console.log(`Journal emails on, from ${mail.user}`);
+} else {
+  const missing = db ? mail.missing : ['SUPABASE_URL', ...mail.missing];
+  console.log(`Journal emails off (set ${missing.join(', ')})`);
+}
+
+/** The unsubscribe link: GET asks, POST (the button, or a mail app's one-click) turns off. */
+async function emailsOff(req, res, url) {
+  req.resume();
+  const userId = url.searchParams.get('u');
+  const ok = db && checkUnsubscribeToken(mail.secret, userId, url.searchParams.get('t'));
+  if (!ok)
+    return html(
+      res,
+      400,
+      unsubscribePage({ error: 'This link is not valid.', webUrl: mail.webUrl }),
+    );
+  if (req.method === 'GET')
+    return html(
+      res,
+      200,
+      unsubscribePage({ action: `${url.pathname}${url.search}`, webUrl: mail.webUrl }),
+    );
+  await turnOffJournalEmails(db, userId);
+  return html(res, 200, unsubscribePage({ done: true, webUrl: mail.webUrl }));
+}
+
 function readBody(req) {
   return new Promise((resolve, reject) => {
     let size = 0;
@@ -588,6 +661,8 @@ const server = http.createServer(async (req, res) => {
         return await quizResultsFor(req, res, quiz[1]);
     }
     if (url.pathname === '/api/claim' && req.method === 'POST') return await claim(req, res);
+    if (url.pathname === '/api/emails/off' && (req.method === 'GET' || req.method === 'POST'))
+      return await emailsOff(req, res, url);
     if (url.pathname === '/api/status' && req.method === 'GET') {
       // Room keys need migration 0004; asking for one finds out whether it has been run.
       await store.loadKeyHash('status-check');
@@ -596,6 +671,7 @@ const server = http.createServer(async (req, res) => {
         accounts: Boolean(db),
         keys: store.keysSupported !== false,
         guestResults: db ? await guestResultsSupported(db) : false,
+        emails: Boolean(mailer),
       });
     }
     return json(res, 404, { error: 'Not found.' });

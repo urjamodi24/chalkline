@@ -10,6 +10,7 @@ import {
   renewInvite,
   unlink,
 } from '@/lib/tutors';
+import { updateProfile, useAuth } from '@/lib/auth';
 
 function Person({ name, onRemove, removeLabel, testId }) {
   return (
@@ -25,6 +26,47 @@ function Person({ name, onRemove, removeLabel, testId }) {
         <UserMinus size={15} />
       </button>
     </li>
+  );
+}
+
+/**
+ * "Email me when students share journal entries", stored in profiles.journal_emails.
+ * Shown only once migration 0010 has added the column. The sync server sends the emails.
+ */
+function EmailToggle() {
+  const { profile } = useAuth();
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  if (!profile || !('journal_emails' in profile)) return null;
+  const change = async (e) => {
+    setSaving(true);
+    setError('');
+    const err = await updateProfile({ journal_emails: e.target.checked });
+    if (err) setError('Could not change this. Try again.');
+    setSaving(false);
+  };
+  return (
+    <div className="mt-3">
+      <label className="flex items-start gap-2 text-sm text-stone-700">
+        <input
+          type="checkbox"
+          checked={Boolean(profile.journal_emails)}
+          onChange={change}
+          disabled={saving}
+          data-testid="journal-emails"
+          className="mt-0.5 h-4 w-4 accent-indigo-600"
+        />
+        <span>
+          Email me when students share journal entries
+          <span className="block text-xs text-stone-500">At most one email a day.</span>
+        </span>
+      </label>
+      {error && (
+        <p className="mt-1 text-xs text-red-600" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -170,6 +212,7 @@ export default function TutorsCard({ userId, onChange }) {
             </button>
           </>
         )}
+        <EmailToggle />
         {students?.list.length > 0 && (
           <>
             <h3 className="mb-1 mt-4 text-sm font-semibold text-stone-800">

@@ -268,4 +268,159 @@ test.describe('accounts', () => {
     ).toBeNull();
     expect((await tutor.from('journal_entries').select('learned')).data).toEqual([]);
   });
+
+  test("a guest's boards and decks are saved to the account at sign-in", async ({ browser }) => {
+    const page = await (await browser.newContext()).newPage();
+
+    // As a guest, start a board and a deck in this browser.
+    await page.goto('/boards');
+    await page.getByTestId('new-board').click();
+    await page.waitForURL(/\/b\//);
+    const boardId = page.url().split('/b/')[1];
+    const nameInput = page.getByTestId('name-input');
+    if (await nameInput.isVisible().catch(() => false)) {
+      await nameInput.fill('Guest');
+      await page.getByTestId('name-submit').click();
+    }
+    await expect(page.getByTestId('connection-status')).toHaveAttribute('data-connected', 'true');
+    const deckId = `gd${Date.now().toString(36)}`;
+    await page.goto(`/d/${deckId}`);
+    await expect
+      .poll(() => page.evaluate(() => localStorage.getItem('chalkline:decks') || ''))
+      .toContain(deckId);
+
+    // Sign in, in the same browser.
+    const session = await makeUser('guest');
+    const ref = new URL(env.SUPABASE_URL).hostname.split('.')[0];
+    await page.evaluate(
+      ([key, value]) => localStorage.setItem(key, value),
+      [`sb-${ref}-auth-token`, JSON.stringify(session)],
+    );
+    await page.goto('/boards');
+
+    // Both are saved to the account in the background, without opening them again.
+    await expect
+      .poll(
+        async () => {
+          const { data } = await admin.from('rooms').select('id').eq('owner_id', session.user.id);
+          return (data || []).map((r) => r.id).sort();
+        },
+        { timeout: 30_000 },
+      )
+      .toEqual([boardId, deckId].sort());
+
+    // And the board list reloads to show the board as saved, not "In this browser".
+    await expect(page.getByTestId('board-row')).toHaveCount(1);
+    await expect(page.getByTestId('board-row')).not.toHaveAttribute('data-local', 'true');
+  });
+
+  test('a new board that could not be saved says so on the board', async ({ browser }) => {
+    const page = await signedInPage(browser, await makeUser('offline'));
+    // The home page's button (My boards has its own, which shows the error and stays put).
+    await page.goto('/');
+    // The sync server refuses every save while this is in place.
+    const failClaim = (route) =>
+      route.fulfill({
+        status: 500,
+        contentType: 'application/json',
+        body: '{"error":"Server error."}',
+      });
+    await page.route('**/api/claim', failClaim);
+    await page.getByTestId('new-board').first().click();
+    await page.waitForURL(/\/b\//);
+    await expect(page.getByTestId('board-save-error')).toContainText('Server error.');
+    await expect(page.getByTestId('save-board')).toBeVisible();
+
+    // Once the server works again, "Save to my boards" saves it and the message goes.
+    await page.unroute('**/api/claim', failClaim);
+    await page.getByTestId('save-board').click();
+    await expect(page.getByTestId('save-board')).toBeHidden();
+    await expect(page.getByTestId('board-save-error')).toBeHidden();
+  });
+
+  test('a tutor is due one email about shared entries, and can turn it off (0010)', async ({
+    browser,
+  }) => {
+    const tutorSession = await makeUser('mailtutor');
+    const studentSession = await makeUser('mailstudent');
+    const tutorId = tutorSession.user.id;
+    const studentId = studentSession.user.id;
+    const due = async () => {
+      const { data, error } = await admin.rpc('journal_email_digests');
+      return { error, row: (data || []).find((r) => r.tutor_id === tutorId) };
+    };
+    test.skip(Boolean((await due()).error), 'migration 0010 has not been run');
+
+    await admin.from('profiles').update({ display_name: 'Ms Mail' }).eq('id', tutorId);
+    await admin.from('profiles').update({ display_name: 'Riya' }).eq('id', studentId);
+    // The tutor's deck, and entries about it: two shared an hour ago, one private, one too new.
+    const deckId = `em${Date.now().toString(36)}`;
+    expect(await claim(tutorSession, 'deck', deckId)).toBe(200);
+    const hourAgo = new Date(Date.now() - 3600_000).toISOString();
+    const entry = (shared, created_at) => ({
+      user_id: studentId,
+      room_id: deckId,
+      learned: 'something',
+      confidence: 3,
+      shared,
+      created_at,
+    });
+    const added = await admin
+      .from('journal_entries')
+      .insert([
+        entry(true, hourAgo),
+        entry(true, hourAgo),
+        entry(false, hourAgo),
+        entry(true, new Date().toISOString()),
+      ])
+      .select('id');
+    expect(added.error).toBeNull();
+    const newest = added.data[3].id;
+
+    // Two entries, from Riya. The one shared just now waits for the next email.
+    let { row } = await due();
+    expect(row).toMatchObject({ tutor_name: 'Ms Mail', entries: 2, students: ['Riya'] });
+
+    // People cannot ask the database for this list themselves.
+    const asTutor = await asUser(tutorSession).rpc('journal_email_digests');
+    expect(asTutor.error).not.toBeNull();
+
+    // Once emailed, nothing more is due that day.
+    await admin.from('profiles').update({ journal_emailed_at: row.upto }).eq('id', tutorId);
+    expect((await due()).row).toBeUndefined();
+
+    // A day later (everything moved back a day), only the entry that was too new is due.
+    const dayBack = (iso) => new Date(Date.parse(iso) - 24 * 3600_000).toISOString();
+    await admin
+      .from('profiles')
+      .update({ journal_emailed_at: dayBack(row.upto) })
+      .eq('id', tutorId);
+    await admin
+      .from('journal_entries')
+      .update({ created_at: dayBack(hourAgo) })
+      .eq('user_id', studentId)
+      .neq('id', newest);
+    await admin.from('journal_entries').update({ created_at: hourAgo }).eq('id', newest);
+    ({ row } = await due());
+    expect(row?.entries).toBe(1);
+
+    // Turning it off on Progress stops it.
+    const page = await signedInPage(browser, tutorSession);
+    await page.goto('/dashboard');
+    const box = page.getByTestId('journal-emails');
+    await expect(box).toBeChecked();
+    await box.uncheck();
+    await expect(box).not.toBeChecked();
+    await expect
+      .poll(async () => {
+        const { data } = await admin
+          .from('profiles')
+          .select('journal_emails')
+          .eq('id', tutorId)
+          .single();
+        return data.journal_emails;
+      })
+      .toBe(false);
+    expect((await due()).row).toBeUndefined();
+  });
 });

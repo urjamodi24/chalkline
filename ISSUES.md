@@ -173,7 +173,7 @@ Why, in the code:
 **Done when:** "a guest board shows up in My boards" passes, and a signed-in person's boards
 show on every device.
 
-**Status (7 December 2026, local, not deployed):** mostly fixed.
+**Status (8 December 2026, local, not deployed):** fixed.
 
 - Done: every board opened in this browser is remembered and listed in My boards, marked "In
   this browser", with a note for guests to sign in. The test now passes.
@@ -184,14 +184,16 @@ show on every device.
 - Done (8 December 2026): at sign-in, every board, deck and quiz this browser started is saved
   to the account in the background, 3 at a time, waiting a minute and retrying if the server's
   rate limit is hit. Boards someone else already saved are joined instead. The lists reload
-  when it finishes. Anything it misses is still saved when next opened. Not yet tried with a
-  real account.
+  when it finishes. Anything it misses is still saved when next opened.
 - Done (8 December 2026): if "New board" can't save the board, the board still opens and tries
   again once connected. If that fails too, the board shows a dismissible message saying why
   and pointing to "Save to my boards". A refusal (board started in another browser, or saved
-  by someone else) stays quiet as before. Not yet tried with a real account.
-- Still needs checking with a real account (`E2E_SUPABASE=1 npx playwright test
-e2e/accounts.spec.js`, which creates and deletes two test accounts).
+  by someone else) stays quiet as before.
+- Checked with real accounts (8 December 2026): `E2E_SUPABASE=1 npx playwright test
+e2e/accounts.spec.js` passes, including two new tests: a guest's board and deck are saved to
+  the account at sign-in, and a "New board" that could not be saved says so on the board. The
+  test accounts are deleted afterwards. The tutor invite test is skipped until migration 0008
+  is run.
 
 ## 5. Turn a document into flashcards
 
@@ -257,8 +259,8 @@ work:
 **Done when:** a student can share an entry in two taps, and the tutor sees it without going
 looking for it.
 
-**Status (8 December 2026, local, not deployed):** done, except email and checking with real
-accounts.
+**Status (8 December 2026, local, not deployed):** done, including emails; not yet checked
+with real accounts (needs migrations 0008 and 0010).
 
 - **Needs migration
   [`0008_tutors_and_journal_sharing.sql`](supabase/migrations/0008_tutors_and_journal_sharing.sql).**
@@ -278,10 +280,25 @@ accounts.
   yourself someone's student without their link.
 - Tutors see a count of new shared entries next to Progress in the header (a dot on the phone
   menu). Opening Progress clears it and marks those entries "New" (`profiles.journal_seen_at`).
-- Not done: email to tutors.
-- Tests: `e2e/progress.spec.js`, `e2e/quizzes.spec.js` (journal after a quiz), and a new test
-  in `e2e/accounts.spec.js` for the whole tutor flow, which needs `E2E_SUPABASE=1` and the
-  migration, so it has not been run.
+- **Emails to tutors (8 December 2026):** the sync server checks every 15 minutes and sends a
+  tutor one email, "Riya and Sam shared 3 journal entries with you", with a link to Progress.
+  It holds names and a count only, never what was written. At most one a day per tutor; entries
+  already seen on Progress, under 30 minutes old or over 7 days old are left out. Tutors can
+  turn it off on Progress ("Email me when students share journal entries") or with the link in
+  the email ([emails.js](apps/sync/src/emails.js)).
+  - **Needs migration
+    [`0010_journal_emails.sql`](supabase/migrations/0010_journal_emails.sql)** (it uses 0008's
+    tables, so run 0008 first).
+  - **Sent from a Gmail account** (free, about 500 a day). On Railway, set `GMAIL_USER`,
+    `GMAIL_APP_PASSWORD` (Google Account → Security → 2-Step Verification → App passwords)
+    and `WEB_URL=https://chalkline-three.vercel.app`. Railway gives the server's own address
+    itself (`RAILWAY_PUBLIC_DOMAIN`). Until all are set the server logs "Journal emails off"
+    and `/api/status` reports `emails: false`.
+  - Emails come from that Gmail address (shown as "Chalkline"). A domain of our own would
+    look more trustworthy and land in spam less often; switch later if needed.
+- Tests: `e2e/progress.spec.js`, `e2e/quizzes.spec.js` (journal after a quiz),
+  `apps/sync/src/emails.test.js`, and two tests in `e2e/accounts.spec.js` (the tutor flow,
+  and who is due an email) that skip until migrations 0008 and 0010 are run.
 
 ## 7. Tutors cannot see quiz answers
 
