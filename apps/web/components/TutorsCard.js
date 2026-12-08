@@ -35,24 +35,26 @@ function Person({ name, onRemove, removeLabel, testId }) {
  */
 function EmailToggle() {
   const { profile } = useAuth();
-  const [saving, setSaving] = useState(false);
+  // What was just clicked, shown at once while it saves; null: as saved in the profile.
+  const [pending, setPending] = useState(null);
   const [error, setError] = useState('');
   if (!profile || !('journal_emails' in profile)) return null;
   const change = async (e) => {
-    setSaving(true);
+    const on = e.target.checked;
+    setPending(on);
     setError('');
-    const err = await updateProfile({ journal_emails: e.target.checked });
+    const err = await updateProfile({ journal_emails: on });
     if (err) setError('Could not change this. Try again.');
-    setSaving(false);
+    setPending(null);
   };
   return (
     <div className="mt-3">
       <label className="flex items-start gap-2 text-sm text-stone-700">
         <input
           type="checkbox"
-          checked={Boolean(profile.journal_emails)}
+          checked={pending ?? Boolean(profile.journal_emails)}
           onChange={change}
-          disabled={saving}
+          disabled={pending !== null}
           data-testid="journal-emails"
           className="mt-0.5 h-4 w-4 accent-indigo-600"
         />
