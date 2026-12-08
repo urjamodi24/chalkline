@@ -60,6 +60,7 @@ import { createLiveHub } from './live.js';
 import {
   DIGEST_EVERY_MS,
   checkUnsubscribeToken,
+  createMailer,
   emailSettings,
   sendJournalDigests,
   turnOffJournalEmails,
@@ -394,11 +395,7 @@ function html(res, status, body) {
 const mail = emailSettings();
 let mailer = null;
 if (db && !mail.missing.length) {
-  const nodemailer = (await import('nodemailer')).default;
-  mailer = nodemailer.createTransport({
-    service: 'gmail',
-    auth: { user: mail.user, pass: mail.pass },
-  });
+  mailer = await createMailer(mail);
   let warned = false;
   const round = async () => {
     try {
@@ -419,7 +416,10 @@ if (db && !mail.missing.length) {
   console.log(`Journal emails on, from ${mail.user}`);
 } else {
   const missing = db ? mail.missing : ['SUPABASE_URL', ...mail.missing];
-  console.log(`Journal emails off (set ${missing.join(', ')})`);
+  // On Render the emails are sent by GitHub Actions instead (send-journal-emails.js).
+  console.log(
+    `Journal emails not sent from this server (to send them here, set ${missing.join(', ')})`,
+  );
 }
 
 /** The unsubscribe link: GET asks, POST (the button, or a mail app's one-click) turns off. */

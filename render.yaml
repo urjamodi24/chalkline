@@ -1,0 +1,27 @@
+# Render Blueprint for the sync server (apps/sync), on Render's free plan.
+# The web app stays on Vercel. See docs/DEPLOY.md.
+#
+# The free plan sleeps after about 15 minutes without visitors, and the next visit wakes it
+# (up to about a minute). Nothing is lost: rooms are saved in Supabase. Tutor emails are sent
+# by GitHub Actions (.github/workflows/journal-emails.yml), not by this server, so they go out
+# even while it sleeps.
+services:
+  - type: web
+    name: chalkline-sync
+    runtime: node
+    plan: free
+    rootDir: apps/sync
+    buildCommand: npm install --omit=dev
+    startCommand: node src/server.js
+    healthCheckPath: /
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: '22'
+      - key: WEB_URL
+        value: https://chalkline-three.vercel.app
+      # Copied from Railway when the Blueprint is created (Render asks for them).
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SECRET_KEY
+        sync: false

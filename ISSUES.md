@@ -289,11 +289,10 @@ with real accounts (needs migrations 0008 and 0010).
   - **Needs migration
     [`0010_journal_emails.sql`](supabase/migrations/0010_journal_emails.sql)** (it uses 0008's
     tables, so run 0008 first).
-  - **Sent from a Gmail account** (free, about 500 a day). On Railway, set `GMAIL_USER`,
-    `GMAIL_APP_PASSWORD` (Google Account → Security → 2-Step Verification → App passwords)
-    and `WEB_URL=https://chalkline-three.vercel.app`. Railway gives the server's own address
-    itself (`RAILWAY_PUBLIC_DOMAIN`). Until all are set the server logs "Journal emails off"
-    and `/api/status` reports `emails: false`.
+  - **Sent from a Gmail account** (free, about 500 a day) by a GitHub Actions job every 15
+    minutes ([journal-emails.yml](.github/workflows/journal-emails.yml)), because the sync
+    server sleeps on Render's free plan. Setup: [docs/DEPLOY.md](docs/DEPLOY.md), step 3.
+    Until the secrets are set, each run says what is missing.
   - Emails come from that Gmail address (shown as "Chalkline"). A domain of our own would
     look more trustworthy and land in spam less often; switch later if needed.
 - Tests: `e2e/progress.spec.js`, `e2e/quizzes.spec.js` (journal after a quiz),

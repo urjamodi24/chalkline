@@ -11,7 +11,11 @@
  *   GMAIL_APP_PASSWORD  an app password for it (Google Account → Security → App passwords)
  *   WEB_URL             the web app, for links, e.g. https://chalkline-three.vercel.app
  * and the sync server's own public address, for the unsubscribe link: PUBLIC_URL, or
- * RAILWAY_PUBLIC_DOMAIN, which Railway sets by itself.
+ * RENDER_EXTERNAL_URL / RAILWAY_PUBLIC_DOMAIN, which Render and Railway set by themselves.
+ *
+ * On Render's free plan the server sleeps when nobody uses it, so the rounds are run by
+ * GitHub Actions instead (send-journal-emails.js). The server runs them itself only if the
+ * Gmail settings are given to it too; running both never sends twice (see sendJournalDigests).
  *
  * The email holds names and a count only, never what the student wrote.
  */
@@ -35,7 +39,9 @@ export function emailSettings(env = process.env) {
     pass: (env.GMAIL_APP_PASSWORD || '').replace(/\s+/g, ''),
     webUrl: trimUrl(env.WEB_URL),
     publicUrl: trimUrl(
-      env.PUBLIC_URL || (env.RAILWAY_PUBLIC_DOMAIN ? `https://${env.RAILWAY_PUBLIC_DOMAIN}` : ''),
+      env.PUBLIC_URL ||
+        env.RENDER_EXTERNAL_URL ||
+        (env.RAILWAY_PUBLIC_DOMAIN ? `https://${env.RAILWAY_PUBLIC_DOMAIN}` : ''),
     ),
     secret: env.SUPABASE_SECRET_KEY || '',
   };
@@ -46,6 +52,15 @@ export function emailSettings(env = process.env) {
   if (!settings.publicUrl) missing.push('PUBLIC_URL');
   if (!settings.secret) missing.push('SUPABASE_SECRET_KEY');
   return { ...settings, missing };
+}
+
+/** A Gmail sender (nodemailer, loaded only when emails are on). */
+export async function createMailer(settings) {
+  const nodemailer = (await import('nodemailer')).default;
+  return nodemailer.createTransport({
+    service: 'gmail',
+    auth: { user: settings.user, pass: settings.pass },
+  });
 }
 
 // ---------- Unsubscribe links ----------

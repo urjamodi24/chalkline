@@ -42,6 +42,10 @@ describe('email settings', () => {
     assert.equal(s.pass, 'abcdefghijklmnop');
     assert.equal(s.webUrl, 'https://web.example');
     assert.equal(s.publicUrl, 'https://sync.up.railway.app');
+    assert.equal(
+      emailSettings({ RENDER_EXTERNAL_URL: 'https://chalkline-sync.onrender.com/' }).publicUrl,
+      'https://chalkline-sync.onrender.com',
+    );
   });
 });
 

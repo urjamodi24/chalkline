@@ -20,4 +20,4 @@ export function useSlow(waiting, ms = 15_000) {
 }
 
 export const SLOW_MESSAGE =
-  'Still connecting… The Chalkline server may be down, or your connection may be offline.';
+  'Still connecting… The Chalkline server may be waking up, which can take up to a minute. If it takes longer, check your connection.';

@@ -1,0 +1,49 @@
+# Emails tutors about journal entries their students shared (issue #6), every 15 minutes.
+# Runs here rather than in the sync server, which sleeps on Render's free plan.
+# Free for public repositories. GitHub may start a scheduled run a few minutes late.
+#
+# Needs repository secrets (Settings → Secrets and variables → Actions → Secrets):
+#   SUPABASE_URL, SUPABASE_SECRET_KEY, GMAIL_USER, GMAIL_APP_PASSWORD
+# and variables (same page → Variables):
+#   WEB_URL     e.g. https://chalkline-three.vercel.app
+#   PUBLIC_URL  the sync server, e.g. https://chalkline-sync.onrender.com
+# Without them each run just says what is missing and succeeds.
+#
+# GitHub pauses scheduled workflows after 60 days without a commit to the repository; it
+# emails the owner first, and one click turns it back on.
+name: Journal emails
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: journal-emails
+  cancel-in-progress: false
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install the sync server's packages
+        working-directory: apps/sync
+        run: npm install --omit=dev --no-audit --no-fund
+      - name: Send
+        working-directory: apps/sync
+        run: node src/send-journal-emails.js
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          WEB_URL: ${{ vars.WEB_URL }}
+          PUBLIC_URL: ${{ vars.PUBLIC_URL }}
