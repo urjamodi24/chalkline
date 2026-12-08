@@ -60,6 +60,28 @@ circle is used for people on a board ([TopBar.js:25](apps/web/components/TopBar.
 **Done when:** a signed-in person sets a picture once and sees it in the header and on every
 board they join, on any device.
 
+**Status (8 December 2026, local, not deployed):** done, except checking with a real account.
+
+- **Needs migration
+  [`0007_profile_avatars.sql`](supabase/migrations/0007_profile_avatars.sql)** (`0006` was
+  already taken by guest quiz results). Until it is run, choosing a picture while signed in
+  shows "Your picture could not be saved".
+- 12 drawn avatars (fox, cat, bear, panda, owl, frog, rabbit, penguin, lion, koala, robot,
+  star) are inline SVG in [Avatar.js](apps/web/components/Avatar.js), not files in
+  `public/avatars/`. They are stored as `builtin:<id>`.
+- Signed in: the account menu has a picture picker and "Upload a photo". Photos are cut to the
+  middle square, 256 × 256, WebP, under 200 KB, and saved as `media/<user id>/avatar-….webp`;
+  the old photo is deleted when it is replaced.
+- Guests pick a drawn avatar in the name prompt, and change name or picture by clicking their
+  own face in the board's top bar. A guest's avatar moves to the account at first sign-in if
+  the account has none.
+- Shown in the account button, the board's "who's here" row and on cursors. Avatars from other
+  people come through board presence, so only drawn avatars and photos from this project's
+  `media` bucket are shown; anything else falls back to the letter
+  ([avatars.js](apps/web/lib/avatars.js)).
+- Tests: `apps/web/lib/avatars.test.js`, `e2e/avatars.spec.js`. Photo upload needs a real
+  account, so it was not run automatically.
+
 ## 3. Mobile layout
 
 **How it was tested:** `e2e/mobile.spec.js` opens 13 pages at 360 px (small Android) and
@@ -183,6 +205,23 @@ e2e/accounts.spec.js`, which creates and deletes two test accounts).
 
 **Done when:** a teacher can upload a Word file of 20 questions and answers and get a 20-card
 deck in under a minute.
+
+**Status (8 December 2026, local, not deployed):** step 1 done; step 2 (AI) not started.
+
+- "Import" on the deck page opens [ImportCards.js](apps/web/components/ImportCards.js): paste
+  text, or choose or drop a `.txt`, `.md`, `.csv`, `.tsv`, `.docx` or `.pdf` file. The cards
+  found are shown and can be edited, left out or swapped front to back, then are added in one
+  change. Up to 500 cards per import.
+- Formats: `Q:`/`A:` labels; tables (header rows such as "Question | Answer" or "English |
+  Spanish" are skipped, a "Category" column is kept); numbered questions with answers below;
+  one card per line (`-`, `:`, `=`, `|`, tab, or `? `); question lines ending in "?"
+  ([cardImport.js](packages/shared/src/cardImport.js)).
+- Files are read in the browser ([cardImportFiles.js](apps/web/lib/cardImportFiles.js)). Word
+  files are unzipped with the browser's own `DecompressionStream`, keeping Word's list
+  numbering and tables. PDFs use `pdfjs-dist`, loaded only when a PDF is chosen; scanned PDFs
+  have no text and say so. Old `.doc` files are refused with a hint to save as `.docx`.
+- Tests: `packages/shared/src/cardImport.test.js`, `e2e/import.spec.js` (a 20-question Word
+  file, a Word table, a PDF and pasted text).
 
 ## 6. Sharing the journal with a tutor
 

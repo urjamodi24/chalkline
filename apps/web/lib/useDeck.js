@@ -100,6 +100,28 @@ export function useDeck(deckId) {
     [deck],
   );
 
+  /**
+   * Adds many cards in one change (an import). Each is { front, back, category? }.
+   * @returns {number} how many were added
+   */
+  const addCards = useCallback(
+    (list) => {
+      if (!deck || !list?.length) return 0;
+      const start = Date.now();
+      deck.doc.transact(() => {
+        list.forEach((c, i) => {
+          const id = randomId(12);
+          // createdAt goes up by one each, so the cards keep the document's order.
+          const card = { id, front: c.front, back: c.back, createdAt: start + i };
+          if (c.category?.trim()) card.category = c.category.trim().slice(0, 60);
+          deck.cards.set(id, card);
+        });
+      });
+      return list.length;
+    },
+    [deck],
+  );
+
   const updateCard = useCallback(
     (id, fields) => {
       const current = deck?.cards.get(id);
@@ -135,6 +157,7 @@ export function useDeck(deckId) {
     cards,
     setTitle,
     addCard,
+    addCards,
     updateCard,
     deleteCard,
     fillFromTemplate,

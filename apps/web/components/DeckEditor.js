@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Check, Gamepad2, GraduationCap, Palette, Share2, Trash2 } from 'lucide-react';
+import { Check, FileUp, Gamepad2, GraduationCap, Palette, Share2, Trash2 } from 'lucide-react';
 import { MAX_INLINE_TOTAL, categoriesOf, dueQueue, inlineImageSize } from '@chalkline/shared';
 import { useDeck } from '@/lib/useDeck';
 import { useMyDecks } from '@/lib/localStore';
@@ -16,6 +16,7 @@ import { useBusy } from './Loader';
 import PrivateNotice from './PrivateNotice';
 import ImagePicker from './ImagePicker';
 import ThemePanel from './theme/ThemePanel';
+import ImportCards from './ImportCards';
 
 function CardRow({ card, index, onChange, onDelete, readOnly, inlineLeft }) {
   const side = (key, label) => (
@@ -98,6 +99,7 @@ export default function DeckEditor({ deckId }) {
     cards,
     setTitle,
     addCard,
+    addCards,
     updateCard,
     deleteCard,
     fillFromTemplate,
@@ -118,6 +120,8 @@ export default function DeckEditor({ deckId }) {
   const [newCategory, setNewCategory] = useState('');
   const [copied, setCopied] = useState(false);
   const [customizing, setCustomizing] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [imported, setImported] = useState(null); // how many cards the last import added
   const frontRef = useRef(null);
 
   // A copy of a template starts empty: fill it once it has synced (see lib/templateSeed.js).
@@ -202,6 +206,16 @@ export default function DeckEditor({ deckId }) {
           {canEdit && (
             <button
               type="button"
+              onClick={() => setImporting(true)}
+              data-testid="import-cards"
+              className="flex h-10 items-center gap-2 rounded-xl border border-stone-300 bg-white px-3.5 text-sm font-medium text-stone-700 shadow-sm hover:bg-stone-50"
+            >
+              <FileUp size={17} /> Import
+            </button>
+          )}
+          {canEdit && (
+            <button
+              type="button"
               onClick={() => setCustomizing(true)}
               data-testid="customize"
               className="flex h-10 items-center gap-2 rounded-xl border border-stone-300 bg-white px-3.5 text-sm font-medium text-stone-700 shadow-sm hover:bg-stone-50"
@@ -250,6 +264,11 @@ export default function DeckEditor({ deckId }) {
           : slow
             ? SLOW_MESSAGE
             : 'Connecting…'}
+        {imported > 0 && (
+          <span className="ml-2 text-emerald-700" role="status" data-testid="imported-note">
+            Added {imported} {imported === 1 ? 'card' : 'cards'} from the import.
+          </span>
+        )}
         {readOnly && (
           <span
             className="ml-2 rounded-full bg-stone-100 px-2 py-0.5 text-xs font-medium text-stone-600"
@@ -374,6 +393,15 @@ export default function DeckEditor({ deckId }) {
           />
         ))}
       </ul>
+      {importing && (
+        <ImportCards
+          onClose={() => setImporting(false)}
+          onAdd={(list) => {
+            setImported(addCards(list));
+            setImporting(false);
+          }}
+        />
+      )}
       {customizing && (
         <ThemePanel
           kind="deck"
