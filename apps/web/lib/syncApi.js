@@ -40,6 +40,15 @@ export function roomKey(name) {
   return keys[name];
 }
 
+/** Whether this browser has a key for the room, that is, has opened it before. */
+export function hasRoomKey(name) {
+  try {
+    return Boolean(JSON.parse(localStorage.getItem(KEYS) || '{}')[name]);
+  } catch {
+    return false;
+  }
+}
+
 /** Sign-in token and room key, sent as WebSocket subprotocols so they stay out of the URL. */
 export function protocolsFor(name) {
   const token = accessToken();
@@ -105,6 +114,23 @@ export async function claimRoom(kind, id, title = '') {
     key: roomKey(name),
   });
   return error;
+}
+
+/**
+ * Like claimRoom, with the server's answer code: 200 saved (or already yours), 409 saved by
+ * someone else, 403 started in another browser, 429 too many requests, 0 unreachable.
+ * Does not make a room key for a room this browser has never opened.
+ * @returns {Promise<{ status: number, error: string | null }>}
+ */
+export async function claimRoomStatus(kind, id, title = '') {
+  const name = kind === 'board' ? id : `${kind}-${id}`;
+  if (!hasRoomKey(name)) return { status: 403, error: 'Not started in this browser.' };
+  const { error, status } = await request('/api/claim', {
+    method: 'POST',
+    body: { kind, id, title },
+    key: roomKey(name),
+  });
+  return { status: status ?? 0, error };
 }
 
 /** A quiz's questions without the answers, plus your earlier homework result, if any. */

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { listMyRooms, savedRoomIds } from './rooms';
 import { PAGE_SIZE, usePaged } from './paging';
+import { ROOMS_SAVED } from './saveGuestRooms';
 
 const matches = (title, search) =>
   !search.trim() || (title || '').toLowerCase().includes(search.trim().toLowerCase());
@@ -18,6 +19,14 @@ const matches = (title, search) =>
  * @param {{ id: string, title?: string, openedAt: number }[] | undefined} localItems  undefined until read
  */
 export function useRoomList(kind, userId, search, localItems) {
+  // Bumped when a guest's rooms have just been saved to the account at sign-in.
+  const [version, setVersion] = useState(0);
+  useEffect(() => {
+    const onSaved = () => setVersion((v) => v + 1);
+    window.addEventListener(ROOMS_SAVED, onSaved);
+    return () => window.removeEventListener(ROOMS_SAVED, onSaved);
+  }, []);
+
   const fetchPage = useMemo(
     () =>
       userId
@@ -31,7 +40,9 @@ export function useRoomList(kind, userId, search, localItems) {
             };
           }
         : null,
-    [kind, userId, search],
+    // version: load again after the sign-in save.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [kind, userId, search, version],
   );
   const account = usePaged(fetchPage);
 
@@ -47,7 +58,7 @@ export function useRoomList(kind, userId, search, localItems) {
     return () => {
       cancelled = true;
     };
-  }, [userId, localIds]);
+  }, [userId, localIds, version]);
   const savedReady = !userId || !localIds || saved.key === `${userId}|${localIds}`;
 
   const [shown, setShown] = useState({ search, count: PAGE_SIZE });

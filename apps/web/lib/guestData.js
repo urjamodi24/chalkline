@@ -3,6 +3,7 @@
 import { supabase } from './supabase';
 import { readJson, scopedKey, writeJson } from './localStore';
 import { addActivity } from './activity';
+import { saveGuestRooms } from './saveGuestRooms';
 
 /**
  * When someone signs in, whatever they did as a guest in this browser (study progress,
@@ -37,6 +38,18 @@ const mergeLists = (a, b) => {
 export async function migrateGuestData(userId) {
   const keys = guestKeys();
   if (!keys.length) return;
+  // The guest's boards, decks and quizzes, to save to the account afterwards.
+  const rooms = [];
+  for (const [name, kind] of [
+    ['boards', 'board'],
+    ['decks', 'deck'],
+    ['quizzes', 'quiz'],
+  ]) {
+    const list = readJson(`chalkline:${name}`, []);
+    if (Array.isArray(list)) {
+      for (const d of list) if (d?.id) rooms.push({ kind, id: d.id, title: d.title || '' });
+    }
+  }
   for (const key of keys) {
     const name = key.slice('chalkline:'.length);
     const value = readJson(key, null);
@@ -94,5 +107,11 @@ export async function migrateGuestData(userId) {
       // Leave this piece as guest data and try again at the next sign-in.
       console.warn(`Could not move ${name} to your account`, err.message);
     }
+  }
+  // In the background, so sign-in is not held up by a long list.
+  if (rooms.length) {
+    saveGuestRooms(userId, rooms).catch((err) =>
+      console.warn('Could not save your boards to your account', err),
+    );
   }
 }

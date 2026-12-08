@@ -181,9 +181,13 @@ show on every device.
 - Done: a signed-in person who opens a board this browser started has it saved to their
   account automatically. The server still refuses boards someone else started; those stay
   "In this browser", and the Save button stays.
-- Not done: guest boards are saved to the account only when they are next opened, not all at
-  once at sign-in. "New board" still logs a save failure to the console only, but the board
-  now retries the save itself when it opens.
+- Done (8 December 2026): at sign-in, every board, deck and quiz this browser started is saved
+  to the account in the background, 3 at a time, waiting a minute and retrying if the server's
+  rate limit is hit. Boards someone else already saved are joined instead. The lists reload
+  when it finishes. Anything it misses is still saved when next opened. Not yet tried with a
+  real account.
+- Not done: "New board" still logs a save failure to the console only, but the board now
+  retries the save itself when it opens.
 - Still needs checking with a real account (`E2E_SUPABASE=1 npx playwright test
 e2e/accounts.spec.js`, which creates and deletes two test accounts).
 
