@@ -251,6 +251,32 @@ work:
 **Done when:** a student can share an entry in two taps, and the tutor sees it without going
 looking for it.
 
+**Status (8 December 2026, local, not deployed):** done, except email and checking with real
+accounts.
+
+- **Needs migration
+  [`0008_tutors_and_journal_sharing.sql`](supabase/migrations/0008_tutors_and_journal_sharing.sql).**
+  Until it is run, Progress says "Tutor links are not switched on yet", and the journal form
+  still offers sharing with whoever made the deck or quiz, as before.
+- Tutors: Progress → Tutors → "Get my invite link" gives `/join/<code>`
+  ([JoinTutor.js](apps/web/components/JoinTutor.js)). "New link" makes the old one stop
+  working. A student who opens it and signs in presses "Add … as my tutor", once. Either side
+  can end the link; the tutor then stops seeing that student's entries.
+- The journal form appears after a flashcard session, after a homework or live quiz, and from
+  "Write an entry" on Progress. "Who can read it?" lists the student's tutors by name and the
+  person who made the deck or quiz; the last choice is remembered. It says "Shared with Ms
+  Shah", or, when there is nobody to share with, how to fix that (sign in, or open your
+  tutor's link).
+- Each entry on Progress has the same choice, so it can be shared or made private later.
+- The database refuses sharing with anyone who is not the student's tutor, and refuses making
+  yourself someone's student without their link.
+- Tutors see a count of new shared entries next to Progress in the header (a dot on the phone
+  menu). Opening Progress clears it and marks those entries "New" (`profiles.journal_seen_at`).
+- Not done: email to tutors.
+- Tests: `e2e/progress.spec.js`, `e2e/quizzes.spec.js` (journal after a quiz), and a new test
+  in `e2e/accounts.spec.js` for the whole tutor flow, which needs `E2E_SUPABASE=1` and the
+  migration, so it has not been run.
+
 ## 7. Tutors cannot see quiz answers
 
 **Now:** students' answers are stored. `quiz_results.responses` holds every answer
@@ -308,6 +334,23 @@ tour; new users land on an empty board or list with no guidance.
   such as Driver.js (no native binaries) is enough.
 
 **Done when:** a first-time visitor sees the tour once, and can replay it from Help.
+
+**Status (8 December 2026, local, not deployed):** done.
+
+- [lib/tour.js](apps/web/lib/tour.js), with Driver.js (MIT, no dependencies), loaded only when
+  a tour starts. Three tours: the first board (6 steps: welcome, tools, pen, colour, share,
+  replay), the first empty deck (title, add cards, import, study) and the first empty quiz
+  (title, question types, homework link, run live).
+- Steps whose button is not on screen are left out, so on phones the tour points only at
+  things you can see.
+- Shown once. "Skip tour", ×, Escape or Done all count as done. Kept in the browser, and in
+  `profiles.tours_done` for signed-in people (**needs migration
+  [`0009_tours_done.sql`](supabase/migrations/0009_tours_done.sql)**; until then it is kept
+  per browser only).
+- Help has "Take the tour again". Deck and quiz pages now have the Help button too. On a
+  board, Help is hidden on phones (as before), so the board tour cannot be replayed there.
+- Automated browsers (`navigator.webdriver`) do not get tours, so other tests are not
+  blocked; `e2e/tour.spec.js` switches them on.
 
 ## 9. Pagination
 

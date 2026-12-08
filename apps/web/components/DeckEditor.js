@@ -17,6 +17,8 @@ import PrivateNotice from './PrivateNotice';
 import ImagePicker from './ImagePicker';
 import ThemePanel from './theme/ThemePanel';
 import ImportCards from './ImportCards';
+import HelpButton from './HelpButton';
+import { useFirstTour } from '@/lib/tour';
 
 function CardRow({ card, index, onChange, onDelete, readOnly, inlineLeft }) {
   const side = (key, label) => (
@@ -185,6 +187,9 @@ export default function DeckEditor({ deckId }) {
     setTimeout(() => setCopied(false), 1800);
   };
 
+  // The first time someone opens a new, empty deck they can edit.
+  useFirstTour('deck', ready && !readOnly && cards.length === 0);
+
   if (invalid) return <PrivateNotice what="deck" reason="invalid" />;
   if (denied) return <PrivateNotice what="deck" />;
   const canEdit = ready && !readOnly;
@@ -296,6 +301,7 @@ export default function DeckEditor({ deckId }) {
       {!readOnly && (
         <form
           onSubmit={submit}
+          data-tour="deck-add"
           className="mt-6 grid gap-3 rounded-2xl border border-indigo-200 bg-indigo-50/50 p-4 sm:grid-cols-[1fr_1fr_auto]"
         >
           <div className="grid content-start gap-2">
@@ -402,6 +408,7 @@ export default function DeckEditor({ deckId }) {
           }}
         />
       )}
+      {canEdit && <HelpButton tour="deck" />}
       {customizing && (
         <ThemePanel
           kind="deck"

@@ -41,6 +41,8 @@ import { useBusy } from '../Loader';
 import PrivateNotice from '../PrivateNotice';
 import ImagePicker from '../ImagePicker';
 import ThemePanel from '../theme/ThemePanel';
+import HelpButton from '../HelpButton';
+import { useFirstTour } from '@/lib/tour';
 
 const TYPES = [
   { type: 'mcq', label: 'Multiple choice', Icon: ListChecks },
@@ -553,6 +555,9 @@ export default function QuizBuilder({ quizId }) {
     return () => clearTimeout(t);
   }, [ready, saved, quizId, title]);
 
+  // The first time someone opens a new, empty quiz.
+  useFirstTour('quiz', ready && empty);
+
   if (quiz.invalid) return <PrivateNotice what="quiz" reason="invalid" />;
   if (quiz.denied) return <PrivateNotice what="quiz" reason="owner" quizId={quizId} />;
 
@@ -704,7 +709,7 @@ export default function QuizBuilder({ quizId }) {
         ))}
       </ul>
 
-      <div className="mt-4 flex flex-wrap gap-2">
+      <div className="mt-4 flex flex-wrap gap-2" data-tour="quiz-add">
         {TYPES.map(({ type, label, Icon }) => (
           <button
             key={type}
@@ -728,6 +733,7 @@ export default function QuizBuilder({ quizId }) {
           inlineLeft={inlineLeft}
         />
       )}
+      <HelpButton tour="quiz" />
     </main>
   );
 }

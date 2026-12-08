@@ -1,7 +1,9 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { HelpCircle, MessageSquare, X } from 'lucide-react';
+import { Compass, HelpCircle, MessageSquare, X } from 'lucide-react';
+import { useAuth } from '@/lib/auth';
+import { startTour } from '@/lib/tour';
 
 const SHORTCUTS = [
   ['Pen', 'P'],
@@ -16,9 +18,11 @@ const SHORTCUTS = [
 
 /**
  * A floating "?" button with keyboard shortcuts and a link to send feedback.
+ * `tour` adds "Take the tour again" (see lib/tour.js).
  * `placement` moves it to the bottom-left on the board, where the toolbar sits in the middle.
  */
-export default function HelpButton({ placement = 'right', showShortcuts = false }) {
+export default function HelpButton({ placement = 'right', showShortcuts = false, tour = null }) {
+  const { profile } = useAuth();
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
 
@@ -76,6 +80,19 @@ export default function HelpButton({ placement = 'right', showShortcuts = false 
               <kbd className="rounded border border-line bg-cream px-1 font-mono text-12">P</kbd>{' '}
               for the pen, and share the link from the top right.
             </p>
+          )}
+          {tour && (
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                startTour(tour, { profile });
+              }}
+              data-testid="replay-tour"
+              className="mt-4 flex w-full items-center justify-center gap-2 rounded-control bg-primary px-3 py-2 text-14 font-semibold text-white transition hover:bg-primary-hover"
+            >
+              <Compass size={16} aria-hidden="true" /> Take the tour again
+            </button>
           )}
           <a
             href="https://github.com/urjamodi24/chalkline/issues/new"

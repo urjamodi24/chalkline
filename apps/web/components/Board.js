@@ -42,6 +42,7 @@ import { BoardSkeleton, EmptyBoardHint } from './BoardChrome';
 import { useSavedRoom } from '@/lib/useSavedRoom';
 import { useMyItems } from '@/lib/localStore';
 import { SLOW_MESSAGE, useSlow } from '@/lib/useSlow';
+import { useFirstTour } from '@/lib/tour';
 
 const SHORTCUTS = {
   v: 'select',
@@ -996,6 +997,9 @@ export default function Board({ roomId }) {
     setTimeout(() => setCopied(false), 1800);
   };
 
+  // The first time someone opens a board, once they have a name and the board is live.
+  useFirstTour('board', Boolean(user) && status === 'connected' && synced && mode === 'live');
+
   // ---------- Layout ----------
 
   if (!identityLoaded) return <BoardSkeleton />;
@@ -1373,7 +1377,7 @@ export default function Board({ roomId }) {
 
       {mode === 'live' && (
         <div className="hidden rail:block">
-          <HelpButton placement="left" showShortcuts />
+          <HelpButton placement="left" showShortcuts tour="board" />
         </div>
       )}
 
