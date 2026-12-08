@@ -3,6 +3,7 @@
 import { useSyncExternalStore } from 'react';
 import { supabase } from './supabase';
 import { migrateGuestData } from './guestData';
+import { safeGuestAvatar } from './avatars';
 
 /**
  * Who is signed in, shared by every component through one small store.
@@ -25,6 +26,25 @@ function set(next) {
 async function loadProfile(user) {
   if (!user) return null;
   const { data } = await supabase.from('profiles').select('*').eq('id', user.id).maybeSingle();
+  // A drawn avatar picked as a guest in this browser becomes the account's, if it has none.
+  // ('avatar_url' in data: only once migration 0007 has added the column.)
+  if (data && 'avatar_url' in data && !data.avatar_url) {
+    let avatar = null;
+    try {
+      avatar = safeGuestAvatar(
+        JSON.parse(localStorage.getItem('chalkline:user') || 'null')?.avatar,
+      );
+    } catch {}
+    if (avatar) {
+      const { data: updated } = await supabase
+        .from('profiles')
+        .update({ avatar_url: avatar })
+        .eq('id', user.id)
+        .select('*')
+        .maybeSingle();
+      if (updated) return updated;
+    }
+  }
   return data;
 }
 
@@ -84,7 +104,7 @@ export async function signOut() {
   await supabase?.auth.signOut();
 }
 
-/** @param {{ display_name?: string, color?: string }} fields */
+/** @param {{ display_name?: string, color?: string, avatar_url?: string | null }} fields */
 export async function updateProfile(fields) {
   if (!state.user) return;
   const { data, error } = await supabase

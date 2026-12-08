@@ -105,6 +105,85 @@ async function inline(bitmap) {
   throw new ImageError('That picture could not be made small enough. Try a simpler one.');
 }
 
+const AVATAR_SIDE = 256;
+const AVATAR_MAX_BYTES = 200 * 1024;
+
+/** The middle square of the picture, `side` × `side`, as WebP (or JPEG). */
+async function encodeSquare(bitmap, side, quality) {
+  const crop = Math.min(bitmap.width, bitmap.height);
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = Math.min(side, crop);
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(
+    bitmap,
+    (bitmap.width - crop) / 2,
+    (bitmap.height - crop) / 2,
+    crop,
+    crop,
+    0,
+    0,
+    canvas.width,
+    canvas.height,
+  );
+  const webp = await canvasBlob(canvas, 'image/webp', quality);
+  if (webp?.type === 'image/webp') return webp;
+  const jpeg = await canvasBlob(canvas, 'image/jpeg', quality);
+  if (!jpeg) throw new ImageError('This browser could not shrink the picture.');
+  return jpeg;
+}
+
+/**
+ * Uploads a profile photo: the middle square, at most 256 × 256 and under 200 KB, into the
+ * person's own folder of the `media` bucket.
+ * @param {File} file
+ * @param {string} userId
+ * @returns {Promise<string>} the photo's public URL
+ */
+export async function uploadAvatar(file, userId) {
+  if (!supabase || !userId) throw new ImageError('Sign in to upload a photo.');
+  if (!file || !file.type?.startsWith('image/'))
+    throw new ImageError('That file is not a picture.');
+  if (file.size > MAX_FILE_BYTES) {
+    throw new ImageError('That picture is over 5 MB. Choose a smaller one.');
+  }
+  const bitmap = await readBitmap(file);
+  let blob;
+  try {
+    for (const quality of [0.85, 0.7, 0.55]) {
+      blob = await encodeSquare(bitmap, AVATAR_SIDE, quality);
+      if (blob.size <= AVATAR_MAX_BYTES) break;
+    }
+  } finally {
+    bitmap.close?.();
+  }
+  if (blob.size > AVATAR_MAX_BYTES) {
+    throw new ImageError('That picture could not be made small enough. Try another one.');
+  }
+  const ext = blob.type === 'image/webp' ? 'webp' : 'jpg';
+  const path = `${userId}/avatar-${randomId(12)}.${ext}`;
+  const bucket = supabase.storage.from(BUCKET);
+  const { error } = await bucket.upload(path, blob, {
+    contentType: blob.type,
+    cacheControl: '31536000',
+    upsert: false,
+  });
+  if (error) throw new ImageError('The photo could not be uploaded. Try again in a moment.');
+  return bucket.getPublicUrl(path).data.publicUrl;
+}
+
+/** Deletes an earlier uploaded profile photo. Failures are only logged. */
+export async function removeAvatarFile(url, userId) {
+  const marker = `/storage/v1/object/public/${BUCKET}/`;
+  const at = typeof url === 'string' ? url.indexOf(marker) : -1;
+  if (!supabase || !userId || at < 0) return;
+  const path = url.slice(at + marker.length);
+  if (!path.startsWith(`${userId}/avatar-`)) return;
+  const { error } = await supabase.storage.from(BUCKET).remove([path]);
+  if (error) console.warn('Could not delete the old profile photo', error.message);
+}
+
 /**
  * Makes a picture from a file.
  * @param {File} file

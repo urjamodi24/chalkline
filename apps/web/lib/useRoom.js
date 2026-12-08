@@ -22,7 +22,7 @@ function valid(e) {
  * Drawing appends to it; the Yjs UndoManager removes our own last event on undo.
  *
  * @param {string} roomId
- * @param {{ id: string, name: string, color: string } | null} user  null until the guest picks a name
+ * @param {{ id: string, name: string, color: string, avatar?: string | null } | null} user  null until the guest picks a name
  */
 export function useRoom(roomId, user) {
   const [room, setRoom] = useState(null);
@@ -93,13 +93,14 @@ export function useRoom(roomId, user) {
     };
   }, [roomId, userId]);
 
-  // Name and colour changes only update presence.
+  // Name, colour and avatar changes only update presence.
   const name = user?.name;
   const color = user?.color;
+  const avatar = user?.avatar || null;
   useEffect(() => {
     if (room && userId)
-      room.provider.awareness.setLocalStateField('user', { id: userId, name, color });
-  }, [room, userId, name, color]);
+      room.provider.awareness.setLocalStateField('user', { id: userId, name, color, avatar });
+  }, [room, userId, name, color, avatar]);
 
   return { room, events, status, synced, readOnly, peers, ...undoState };
 }

@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { BookmarkPlus, Check, History, Radio, Share2 } from 'lucide-react';
 import AccountButton from './AccountButton';
+import PersonAvatar from './Avatar';
 
 /** The Chalkline logo mark: a chalk stroke on a slate tile. */
 export function LogoMark({ className = 'h-8 w-8' }) {
@@ -22,15 +23,25 @@ export function LogoMark({ className = 'h-8 w-8' }) {
   );
 }
 
-function Avatar({ user, you }) {
-  return (
-    <span
-      className="grid h-8 w-8 place-items-center rounded-full border-2 border-paper text-12 font-semibold text-white shadow-xs"
-      style={{ background: user.color }}
+function Avatar({ user, you, onEdit }) {
+  const face = (
+    <PersonAvatar
+      user={user}
+      className="h-8 w-8 border-2 border-paper text-12 shadow-xs"
       title={you ? `${user.name} (you)` : user.name}
+    />
+  );
+  if (!onEdit) return face;
+  return (
+    <button
+      type="button"
+      onClick={onEdit}
+      aria-label="Change your name and picture"
+      data-testid="edit-me"
+      className="relative z-10 rounded-full focus-visible:outline-2 focus-visible:outline-primary"
     >
-      {user.name.slice(0, 1).toUpperCase()}
-    </span>
+      {face}
+    </button>
   );
 }
 
@@ -45,6 +56,7 @@ export default function TopBar({
   copied,
   saved,
   onSave,
+  onEditMe,
 }) {
   const people = [
     ...(user ? [{ key: 'me', user, you: true }] : []),
@@ -78,7 +90,7 @@ export default function TopBar({
         </span>
         <div className="flex -space-x-2" aria-label={`${people.length} people on this board`}>
           {shown.map((p) => (
-            <Avatar key={p.key} user={p.user} you={p.you} />
+            <Avatar key={p.key} user={p.user} you={p.you} onEdit={p.you ? onEditMe : undefined} />
           ))}
           {extra > 0 && (
             <span className="grid h-8 w-8 place-items-center rounded-full border-2 border-paper bg-stone-200 text-12 font-semibold text-ink-soft">

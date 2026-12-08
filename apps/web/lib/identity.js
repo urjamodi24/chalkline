@@ -3,6 +3,7 @@
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import { randomId } from '@chalkline/shared';
 import { useAuth } from './auth';
+import { safeGuestAvatar } from './avatars';
 
 /** Cursor colours. Each guest gets one at random and keeps it on this device. */
 export const CURSOR_COLORS = [
@@ -28,10 +29,13 @@ function subscribe(onChange) {
 }
 
 /**
- * Who is drawing. Signed-in people use their account id, name and colour.
- * Guests pick a name, and we keep a random id and colour for them in localStorage.
- * @returns {[{ id: string, name: string, color: string } | null, (name: string) => { id: string, name: string, color: string }, boolean]}
- *   the user (null until named), a function to set the name, and whether storage has been read yet
+ * Who is drawing. Signed-in people use their account id, name, colour and avatar.
+ * Guests pick a name (and optionally a drawn avatar), and we keep a random id and colour for
+ * them in localStorage.
+ * @typedef {{ id: string, name: string, color: string, avatar: string | null }} Person
+ * @returns {[Person | null, (name: string, avatar?: string | null) => Person, boolean]}
+ *   the user (null until named), a function to set the name (and avatar, when given), and
+ *   whether storage has been read yet
  */
 export function useIdentity() {
   // undefined on the server, a string or null in the browser
@@ -44,18 +48,19 @@ export function useIdentity() {
   const user = useMemo(() => {
     try {
       const saved = JSON.parse(raw || 'null');
-      return saved?.id && saved?.name ? saved : null;
+      return saved?.id && saved?.name ? { ...saved, avatar: safeGuestAvatar(saved.avatar) } : null;
     } catch {
       return null; // broken storage: ask for a name again
     }
   }, [raw]);
 
   const setName = useCallback(
-    (name) => {
+    (name, avatar) => {
       const next = {
         id: user?.id || randomId(12),
         color: user?.color || CURSOR_COLORS[Math.floor(Math.random() * CURSOR_COLORS.length)],
         name: name.trim().slice(0, 32),
+        avatar: safeGuestAvatar(avatar === undefined ? user?.avatar : avatar),
       };
       localStorage.setItem(KEY, JSON.stringify(next));
       window.dispatchEvent(new Event(CHANGE));
@@ -68,10 +73,14 @@ export function useIdentity() {
   const memberId = auth.status === 'signedIn' ? auth.user.id : null;
   const memberName = auth.profile?.display_name || auth.user?.email?.split('@')[0] || 'Me';
   const memberColor = auth.profile?.color || '#4f46e5';
+  const memberAvatar = auth.profile?.avatar_url || null;
   // Built from plain values, so a token refresh does not look like a new person.
   const member = useMemo(
-    () => (memberId ? { id: memberId, name: memberName, color: memberColor } : null),
-    [memberId, memberName, memberColor],
+    () =>
+      memberId
+        ? { id: memberId, name: memberName, color: memberColor, avatar: memberAvatar }
+        : null,
+    [memberId, memberName, memberColor, memberAvatar],
   );
 
   if (member) return [member, setName, true];

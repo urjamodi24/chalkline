@@ -6,13 +6,17 @@ import { usePathname } from 'next/navigation';
 import { LogOut } from 'lucide-react';
 import { signOut, updateProfile, useAuth } from '@/lib/auth';
 import { CURSOR_COLORS } from '@/lib/identity';
+import { removeAvatarFile, uploadAvatar } from '@/lib/images';
+import Avatar from './Avatar';
+import AvatarPicker from './AvatarPicker';
 
-/** "Sign in" for guests; an avatar with name, colour and sign out for members. */
+/** "Sign in" for guests; an avatar with name, colour, picture and sign out for members. */
 export default function AccountButton({ compact = false }) {
   const { status, user, profile } = useAuth();
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const [name, setName] = useState(null);
+  const [avatarError, setAvatarError] = useState(null);
   const ref = useRef(null);
 
   useEffect(() => {
@@ -46,6 +50,34 @@ export default function AccountButton({ compact = false }) {
     }
     setName(null);
   };
+  const avatar = profile?.avatar_url || null;
+  const setAvatar = async (next) => {
+    setAvatarError(null);
+    const error = await updateProfile({ avatar_url: next });
+    if (error) {
+      // Most likely migration 0007 has not been run yet.
+      console.warn('Could not save the picture', error.message);
+      setAvatarError('Your picture could not be saved. Try again later.');
+      return false;
+    }
+    return true;
+  };
+  const pick = async (next) => {
+    const old = avatar;
+    if (next === old) return;
+    if ((await setAvatar(next)) && old && !old.startsWith('builtin:')) {
+      removeAvatarFile(old, user.id);
+    }
+  };
+  const upload = async (file) => {
+    const url = await uploadAvatar(file, user.id);
+    const old = avatar;
+    if (!(await setAvatar(url))) {
+      removeAvatarFile(url, user.id);
+      return;
+    }
+    if (old && !old.startsWith('builtin:')) removeAvatarFile(old, user.id);
+  };
 
   return (
     <div ref={ref} className="relative">
@@ -55,13 +87,12 @@ export default function AccountButton({ compact = false }) {
         aria-label="Account"
         aria-expanded={open}
         data-testid="account-button"
-        className="grid h-9 w-9 place-items-center rounded-full border-2 border-white text-sm font-semibold text-white shadow-sm"
-        style={{ background: color }}
+        className="rounded-full border-2 border-white shadow-sm"
       >
-        {displayName.slice(0, 1).toUpperCase()}
+        <Avatar user={{ name: displayName, color, avatar }} className="h-8 w-8 text-sm" />
       </button>
       {open && (
-        <div className="absolute right-0 top-full z-50 mt-2 w-64 rounded-2xl border border-stone-200 bg-white p-3 shadow-[0_12px_40px_-8px_rgba(28,25,23,0.25)]">
+        <div className="absolute right-0 top-full z-50 mt-2 w-72 max-w-[calc(100vw-1.5rem)] rounded-2xl border border-stone-200 bg-white p-3 shadow-[0_12px_40px_-8px_rgba(28,25,23,0.25)]">
           <p className="truncate px-1 text-xs text-stone-500">{user.email}</p>
           <label
             className="mt-3 block px-1 text-xs font-medium text-stone-500"
@@ -78,6 +109,21 @@ export default function AccountButton({ compact = false }) {
             maxLength={32}
             className="mt-1 w-full rounded-lg border border-stone-300 px-2 py-1.5 text-sm outline-none focus:border-indigo-500"
           />
+          <p className="mt-3 px-1 text-xs font-medium text-stone-500">Picture</p>
+          <div className="mt-1 px-1">
+            <AvatarPicker
+              value={avatar}
+              onPick={pick}
+              onUpload={upload}
+              letter={displayName.slice(0, 1).toUpperCase()}
+              color={color}
+            />
+            {avatarError && (
+              <p role="alert" className="mt-1.5 text-xs text-red-600">
+                {avatarError}
+              </p>
+            )}
+          </div>
           <p className="mt-3 px-1 text-xs font-medium text-stone-500">Cursor colour</p>
           <div className="mt-1 flex gap-1.5 px-1">
             {CURSOR_COLORS.map((c) => (

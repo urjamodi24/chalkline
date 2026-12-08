@@ -20,6 +20,7 @@ import { addEvent, addEvents, useRoom } from '@/lib/useRoom';
 import { placeTemplate } from '@/lib/templates';
 import { takeSeed } from '@/lib/templateSeed';
 import { useIdentity } from '@/lib/identity';
+import { useAuth } from '@/lib/auth';
 import {
   LASER_LIFE,
   drawBackground,
@@ -32,6 +33,7 @@ import Toolbar, { INK_COLORS, WIDTHS } from './Toolbar';
 import TopBar from './TopBar';
 import ReplayBar from './ReplayBar';
 import NamePrompt from './NamePrompt';
+import Avatar from './Avatar';
 import PropertiesPanel from './PropertiesPanel';
 import ZoomControls from './ZoomControls';
 import PrivateNotice from './PrivateNotice';
@@ -91,6 +93,10 @@ function picks(mark, p, zoom) {
 
 export default function Board({ roomId }) {
   const [user, setName, identityLoaded] = useIdentity();
+  // Guests change their name and picture by clicking their own face in the top bar;
+  // signed-in people do it from the account menu.
+  const isMember = useAuth().status === 'signedIn';
+  const [editingMe, setEditingMe] = useState(false);
   const { room, events, status, synced, readOnly, peers, canUndo, canRedo } = useRoom(roomId, user);
   // Say so when the board cannot connect, instead of showing "Connecting…" forever.
   const slow = useSlow(
@@ -1238,9 +1244,10 @@ export default function Board({ roomId }) {
                 <path d="M2 2l5 14 2-6 6-2z" fill={p.user.color} stroke="white" strokeWidth="1.5" />
               </svg>
               <span
-                className="-mt-1 ml-3 block whitespace-nowrap rounded-pill border-2 border-paper px-2 py-0.5 text-12 font-semibold text-white shadow-card"
+                className="-mt-1 ml-3 flex items-center gap-1 whitespace-nowrap rounded-pill border-2 border-paper py-0.5 pl-0.5 pr-2 text-12 font-semibold text-white shadow-card"
                 style={{ background: p.user.color }}
               >
+                <Avatar user={p.user} className="h-5 w-5 text-[10px] ring-1 ring-white/70" />
                 {p.user.name}
               </span>
             </div>
@@ -1258,6 +1265,7 @@ export default function Board({ roomId }) {
         copied={copied}
         saved={saved}
         onSave={saveBoard}
+        onEditMe={user && !isMember ? () => setEditingMe(true) : undefined}
       />
 
       {saveError && (
@@ -1370,6 +1378,18 @@ export default function Board({ roomId }) {
       )}
 
       {!user && <NamePrompt onSubmit={setName} />}
+      {user && editingMe && !isMember && (
+        <NamePrompt
+          initialName={user.name}
+          initialAvatar={user.avatar}
+          color={user.color}
+          onSubmit={(name, avatar) => {
+            setName(name, avatar);
+            setEditingMe(false);
+          }}
+          onCancel={() => setEditingMe(false)}
+        />
+      )}
     </div>
   );
 }
