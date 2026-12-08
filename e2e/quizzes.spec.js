@@ -1,4 +1,5 @@
 ﻿import { test, expect } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 import { syncStatus } from './helpers.js';
 
 /** Builds a 5-question German quiz in the builder: one of each type, plus a second multiple choice. */
@@ -311,4 +312,18 @@ test("the tutor sees each student's answers on the results page", async ({ brows
   await expect(gapAnswer).toContainText('bist');
   await expect(gapAnswer).toContainText('Right answer: bin');
   await expect(row.getByTestId('student-answer').nth(3)).toContainText('Haus = house, Baum = tree');
+
+  // The tutor downloads every answer as a spreadsheet.
+  const [download] = await Promise.all([
+    tutor.waitForEvent('download'),
+    tutor.getByTestId('download-csv').click(),
+  ]);
+  expect(download.suggestedFilename()).toMatch(/-results-\d{4}-\d{2}-\d{2}\.csv$/);
+  const csv = readFileSync(await download.path(), 'utf8');
+  const lines = csv.replace(/^﻿/, '').split('\r\n');
+  expect(lines).toHaveLength(3); // header, right answers, Priya
+  expect(lines[0]).toContain('"Q3 ');
+  expect(lines[1]).toMatch(/^"Right answer"/);
+  expect(lines[2]).toMatch(/^"Priya","yes","homework",/);
+  expect(lines[2]).toContain('"bist",0');
 });

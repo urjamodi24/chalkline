@@ -304,7 +304,7 @@ Also:
 
 **Done when:** a tutor can open a quiz and see what every student answered on every question.
 
-**Status (7 December 2026, local, not deployed):** fixed, except CSV download.
+**Status (7 December 2026, local, not deployed):** fixed, including CSV download (added 8 December).
 
 - New page `/q/<id>/results` (a "Results" button in the quiz builder; rows under "Your students"
   on Progress link to it). It shows how each question went across the class, and each
@@ -317,6 +317,13 @@ Also:
   [`0006_guest_quiz_results.sql`](supabase/migrations/0006_guest_quiz_results.sql)** for guest
   results. Until it is run, guests get a practice try, as before, and are told why.
   `/api/status` reports `guestResults`.
+- **CSV download (8 December 2026):** "Download CSV" on `/q/<id>/results` saves every attempt,
+  made in the browser ([resultsCsv.js](packages/shared/src/resultsCsv.js)). One row per
+  attempt (name, guest, homework or live, handed in, late, score, out of, percent), then each
+  question's answer and mark (0 to 1, with part marks); the first row holds the right answers.
+  UTF-8 with a byte order mark, so Excel shows accents. Answers that a spreadsheet would run as
+  a formula (`=`, `+`, `-`, `@`) are written with a `'` in front. Tests:
+  `packages/shared/src/resultsCsv.test.js`, `e2e/results-csv.spec.js`.
 
 ## 8. Tour for first-time users
 

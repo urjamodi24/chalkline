@@ -8,3 +8,4 @@ export * from './quiz.js';
 export * from './streaks.js';
 export * from './games.js';
 export * from './cardImport.js';
+export * from './resultsCsv.js';

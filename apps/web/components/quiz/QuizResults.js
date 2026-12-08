@@ -2,13 +2,35 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, CheckCircle2, ChevronDown, RefreshCw, XCircle } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, ChevronDown, Download, RefreshCw, XCircle } from 'lucide-react';
+import { quizResultsCsv, resultsFileName } from '@chalkline/shared';
 import { useAuth } from '@/lib/auth';
 import { fetchQuizResults } from '@/lib/syncApi';
 import PageLoader from '../Loader';
 
 const when = (ms) =>
   new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+/** Local time as "2026-12-08 14:05", which spreadsheets read as a date and time. */
+const sheetTime = (ms) => {
+  const d = new Date(ms);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+
+/** Saves every attempt as a CSV file (made in the browser; nothing is sent anywhere). */
+function downloadCsv(data) {
+  // The byte order mark makes Excel read the file as UTF-8, so accents and names survive.
+  const csv = `﻿${quizResultsCsv(data, { time: sheetTime })}`;
+  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = resultsFileName(data.title);
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 /** One student's attempt: a row with the score that opens to show every answer. */
 function StudentAttempt({ attempt, questions }) {
@@ -159,14 +181,26 @@ export default function QuizResults({ quizId }) {
               : `${attempts.length} ${attempts.length === 1 ? 'attempt' : 'attempts'} · average ${average}%`}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={load}
-          disabled={loading}
-          className="flex items-center gap-2 rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-sm font-medium text-stone-700 shadow-sm hover:bg-stone-50 disabled:opacity-60"
-        >
-          <RefreshCw size={16} className={loading ? 'animate-spin' : ''} /> Refresh
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {attempts.length > 0 && (
+            <button
+              type="button"
+              onClick={() => downloadCsv(data)}
+              data-testid="download-csv"
+              className="flex items-center gap-2 rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-sm font-medium text-stone-700 shadow-sm hover:bg-stone-50"
+            >
+              <Download size={16} /> Download CSV
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={load}
+            disabled={loading}
+            className="flex items-center gap-2 rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-sm font-medium text-stone-700 shadow-sm hover:bg-stone-50 disabled:opacity-60"
+          >
+            <RefreshCw size={16} className={loading ? 'animate-spin' : ''} /> Refresh
+          </button>
+        </div>
       </div>
 
       {error && (
