@@ -18,7 +18,11 @@ import ImagePicker from './ImagePicker';
 import ThemePanel from './theme/ThemePanel';
 import ImportCards from './ImportCards';
 import HelpButton from './HelpButton';
+import LoadMore from './LoadMore';
 import { useFirstTour } from '@/lib/tour';
+
+/** Cards drawn at a time in a big deck. */
+const CARDS_PAGE = 50;
 
 function CardRow({ card, index, onChange, onDelete, readOnly, inlineLeft }) {
   const side = (key, label) => (
@@ -123,6 +127,8 @@ export default function DeckEditor({ deckId }) {
   const [copied, setCopied] = useState(false);
   const [customizing, setCustomizing] = useState(false);
   const [importing, setImporting] = useState(false);
+  // Big decks draw 50 cards at a time (issue #9).
+  const [cardsShown, setCardsShown] = useState(CARDS_PAGE);
   const [imported, setImported] = useState(null); // how many cards the last import added
   const frontRef = useRef(null);
 
@@ -382,7 +388,7 @@ export default function DeckEditor({ deckId }) {
         ))}
       </datalist>
       <ul className="mt-6 grid gap-3">
-        {cards.map((c, i) => (
+        {cards.slice(0, cardsShown).map((c, i) => (
           <CardRow
             key={c.id}
             card={c}
@@ -399,6 +405,13 @@ export default function DeckEditor({ deckId }) {
           />
         ))}
       </ul>
+      <LoadMore
+        shown={Math.min(cardsShown, cards.length)}
+        total={cards.length}
+        more={cards.length > cardsShown}
+        onClick={() => setCardsShown((n) => n + CARDS_PAGE)}
+        testId="more-cards"
+      />
       {importing && (
         <ImportCards
           onClose={() => setImporting(false)}

@@ -23,16 +23,50 @@ export async function createRoom(kind, id, title = '') {
   return { error: message ? { message } : null };
 }
 
-/** Boards or decks the signed-in person owns or has joined, most recently changed first. */
-export async function listMyRooms(kind, userId) {
+/** Escapes % and _ so a search for "50%" finds "50%", not everything. */
+const likeText = (s) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
+
+/**
+ * One page of the boards, decks or quizzes the signed-in person owns or has joined, most
+ * recently changed first, optionally only those whose title contains `search`.
+ * @returns {Promise<{ data: object[] | null, error: object | null, total: number | null, more: boolean }>}
+ */
+export async function listMyRooms(kind, userId, { offset = 0, limit = 20, search = '' } = {}) {
   const joined = await supabase.from('room_members').select('room_id').eq('user_id', userId);
-  if (joined.error) return joined;
+  if (joined.error) return { data: null, error: joined.error, total: null, more: false };
   const ids = joined.data.map((r) => r.room_id);
-  let query = supabase.from('rooms').select(COLUMNS).eq('kind', kind);
+  let query = supabase.from('rooms').select(COLUMNS, { count: 'exact' }).eq('kind', kind);
   query = ids.length
     ? query.or(`owner_id.eq.${userId},id.in.(${ids.join(',')})`)
     : query.eq('owner_id', userId);
-  return query.order('updated_at', { ascending: false });
+  if (search.trim()) query = query.ilike('title', `%${likeText(search.trim())}%`);
+  const { data, error, count } = await query
+    .order('updated_at', { ascending: false })
+    .order('id')
+    .range(offset, offset + limit - 1);
+  return {
+    data,
+    error,
+    total: count ?? null,
+    more: !error && count !== null && offset + (data?.length || 0) < count,
+  };
+}
+
+/**
+ * Which of these rooms are in the signed-in person's lists (owned or joined), so a room
+ * opened in this browser is not listed twice.
+ * @returns {Promise<Set<string>>}
+ */
+export async function savedRoomIds(ids, userId) {
+  if (!ids.length || !userId) return new Set();
+  const [owned, joined] = await Promise.all([
+    supabase.from('rooms').select('id').in('id', ids).eq('owner_id', userId),
+    supabase.from('room_members').select('room_id').in('room_id', ids).eq('user_id', userId),
+  ]);
+  return new Set([
+    ...(owned.data || []).map((r) => r.id),
+    ...(joined.data || []).map((r) => r.room_id),
+  ]);
 }
 
 /** The room, if this person may see it. */

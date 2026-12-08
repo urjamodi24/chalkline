@@ -2,6 +2,8 @@
 
 import { supabase } from './supabase';
 import { readJson, scopedKey, writeJson } from './localStore';
+import { pageRows } from './journal';
+import { pageOf } from './paging';
 
 /**
  * Quiz results. The sync server marks quizzes and saves signed-in students' results to the
@@ -32,18 +34,23 @@ export function saveResult(result, userId) {
 /**
  * This person's results, newest first: from the account when signed in, else from this browser.
  * @param {string | null} userId
- * @returns {Promise<{ quizId: string, title: string, score: number, total: number, percent: number, submittedAt: number, dueAt: number | null, mode: string }[]>}
+ * @returns {Promise<{ items: { id: string, quizId: string, title: string, score: number, total: number, percent: number, submittedAt: number, dueAt: number | null, mode: string }[], more: boolean }>}
  */
-export async function listMyResults(userId) {
+export async function listMyResults(userId, { offset = 0, limit = 10 } = {}) {
   if (userId && supabase) {
-    const { data, error } = await supabase
-      .from('quiz_results')
-      .select('quiz_id, quiz_title, score, total, mode, due_at, submitted_at')
-      .eq('user_id', userId)
-      .order('submitted_at', { ascending: false })
-      .limit(50);
+    const { rows, more, error } = await pageRows(
+      supabase
+        .from('quiz_results')
+        .select('id, quiz_id, quiz_title, score, total, mode, due_at, submitted_at')
+        .eq('user_id', userId)
+        .order('submitted_at', { ascending: false })
+        .order('id'),
+      offset,
+      limit,
+    );
     if (!error) {
-      return data.map((r) => ({
+      const items = rows.map((r) => ({
+        id: r.id,
         quizId: r.quiz_id,
         title: r.quiz_title,
         score: Number(r.score),
@@ -53,9 +60,12 @@ export async function listMyResults(userId) {
         dueAt: r.due_at ? Date.parse(r.due_at) : null,
         mode: r.mode,
       }));
+      return { items, more };
     }
   }
-  return Object.values(readJson(localKey(userId || null), {}))
+  const local = Object.values(readJson(localKey(userId || null), {}))
     .flat()
-    .sort((a, b) => b.submittedAt - a.submittedAt);
+    .sort((a, b) => b.submittedAt - a.submittedAt)
+    .map((r) => ({ ...r, id: `${r.quizId}:${r.submittedAt}` }));
+  return pageOf(local, offset, limit);
 }

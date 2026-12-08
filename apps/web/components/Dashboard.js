@@ -18,6 +18,8 @@ import PageLoader from './Loader';
 import { listMyEntries, listSharedWithMe, listStudentResults, setSharing } from '@/lib/journal';
 import { listMyTutors, roomOwners } from '@/lib/tutors';
 import JournalForm from './JournalForm';
+import LoadMore from './LoadMore';
+import { usePaged } from '@/lib/paging';
 import TutorsCard from './TutorsCard';
 import ShareChoice, { PRIVATE } from './ShareChoice';
 
@@ -143,6 +145,9 @@ function Entry({ e, share, isNew }) {
   );
 }
 
+/** How many quiz scores, journal entries and results each card shows at first. */
+const DASHBOARD_PAGE = 10;
+
 /** Streak, daily goal, the week at a glance, quiz scores and the journal. */
 export default function Dashboard() {
   const { status, user, profile } = useAuth();
@@ -150,40 +155,48 @@ export default function Dashboard() {
   const { activity, timeZone } = useActivity();
   const [goal, setGoal] = useGoal();
   const now = useNow();
-  const [results, setResults] = useState(null);
-  const [entries, setEntries] = useState(null);
-  const [shared, setSharedEntries] = useState([]);
-  const [studentResults, setStudentResults] = useState([]);
-  const [version, setVersion] = useState(0);
   const [tutors, setTutors] = useState([]);
+  const [tutorsVersion, setTutorsVersion] = useState(0);
   const [owners, setOwners] = useState({});
   const [writing, setWriting] = useState(false);
   // When this tutor last looked at shared entries, before this visit: newer ones are marked New.
   const [seenBefore, setSeenBefore] = useState(undefined);
 
+  // Each list loads 10 at a time, with "Load more" (issue #9).
+  const ready = status !== 'loading';
+  const pager = (list) =>
+    ready ? (offset) => list(userId, { offset, limit: DASHBOARD_PAGE }) : null;
+  /* eslint-disable react-hooks/exhaustive-deps -- each pager depends only on who is signed in */
+  const results = usePaged(useMemo(() => pager(listMyResults), [ready, userId]));
+  const entries = usePaged(useMemo(() => pager(listMyEntries), [ready, userId]));
+  const shared = usePaged(useMemo(() => pager(listSharedWithMe), [ready, userId]));
+  const studentResults = usePaged(useMemo(() => pager(listStudentResults), [ready, userId]));
+  /* eslint-enable react-hooks/exhaustive-deps */
+
   useEffect(() => {
-    if (status === 'loading') return;
+    if (!userId) return;
     let cancelled = false;
-    Promise.all([
-      listMyResults(userId),
-      listMyEntries(userId),
-      listSharedWithMe(userId),
-      listStudentResults(userId),
-      listMyTutors(userId),
-    ]).then(async ([r, e, s, sr, t]) => {
-      const o = userId ? await roomOwners(e.map((x) => x.roomId)) : {};
-      if (cancelled) return;
-      setResults(r);
-      setEntries(e);
-      setSharedEntries(s);
-      setStudentResults(sr);
-      setTutors(t.list);
-      setOwners(o);
-    });
+    listMyTutors(userId).then((t) => !cancelled && setTutors(t.list));
     return () => {
       cancelled = true;
     };
-  }, [status, userId, version]);
+  }, [userId, tutorsVersion]);
+
+  // Who made the decks and quizzes the loaded entries are about, for the share choice.
+  const missingRooms = useMemo(
+    () =>
+      [...new Set((entries.items || []).map((e) => e.roomId))]
+        .filter((id) => id && !(id in owners))
+        .join(','),
+    [entries.items, owners],
+  );
+  useEffect(() => {
+    if (!userId || !missingRooms) return;
+    const ids = missingRooms.split(',');
+    roomOwners(ids).then((found) =>
+      setOwners((o) => ({ ...o, ...Object.fromEntries(ids.map((id) => [id, null])), ...found })),
+    );
+  }, [userId, missingRooms]);
 
   // Opening Progress clears the tutor's "new entries" count (migration 0008 adds the column).
   const canMarkSeen = Boolean(userId && profile && 'journal_seen_at' in profile);
@@ -228,8 +241,10 @@ export default function Dashboard() {
       targets,
       onChange: async (key) => {
         const target = targets.find((t) => t.key === key);
-        await setSharing(e.id, { shared: Boolean(target), sharedWith: target?.sharedWith ?? null });
-        setVersion((v) => v + 1);
+        const fields = { shared: Boolean(target), sharedWith: target?.sharedWith ?? null };
+        const err = await setSharing(e.id, fields);
+        if (err) entries.reload();
+        else entries.setItems((list) => list.map((x) => (x.id === e.id ? { ...x, ...fields } : x)));
       },
     };
   };
@@ -355,14 +370,14 @@ export default function Dashboard() {
 
       <div className="mt-4 grid gap-4 md:grid-cols-2">
         <Card title="Quiz scores" testId="results-card">
-          {results === null ? (
+          {results.items === null ? (
             <PageLoader label="Loading…" className="py-6" />
-          ) : results.length === 0 ? (
+          ) : results.items.length === 0 ? (
             <p className="text-sm text-stone-500">No quizzes taken yet.</p>
           ) : (
             <ul className="grid gap-2">
-              {results.slice(0, 10).map((r, i) => (
-                <li key={i} className="flex items-center gap-3 text-sm" data-testid="result-row">
+              {results.items.map((r) => (
+                <li key={r.id} className="flex items-center gap-3 text-sm" data-testid="result-row">
                   <span className="flex-1 truncate text-stone-800">
                     {r.title}{' '}
                     <span className="text-xs text-stone-400">
@@ -377,6 +392,13 @@ export default function Dashboard() {
               ))}
             </ul>
           )}
+          <LoadMore
+            shown={results.items?.length || 0}
+            more={results.more}
+            loading={results.loading}
+            onClick={results.loadMore}
+            testId="more-results"
+          />
         </Card>
 
         <Card title="Journal" testId="journal-card">
@@ -385,7 +407,7 @@ export default function Dashboard() {
               <JournalForm
                 about="day"
                 onSaved={() => {
-                  setVersion((v) => v + 1);
+                  entries.reload();
                   setTimeout(() => setWriting(false), 2500);
                 }}
               />
@@ -400,42 +422,55 @@ export default function Dashboard() {
               <NotebookPen size={15} /> Write an entry
             </button>
           )}
-          {entries === null ? (
+          {entries.items === null ? (
             <PageLoader label="Loading…" className="py-6" />
-          ) : entries.length === 0 ? (
+          ) : entries.items.length === 0 ? (
             <p className="text-sm text-stone-500">
               Write a few lines about how your studying is going: after a study session, after a
               quiz, or here. Entries are private unless you share them.
             </p>
           ) : (
             <ul className="grid gap-2">
-              {entries.slice(0, 8).map((e) => (
+              {entries.items.map((e) => (
                 <Entry key={e.id} e={e} share={userId ? shareFor(e) : null} />
               ))}
             </ul>
           )}
+          <LoadMore
+            shown={entries.items?.length || 0}
+            more={entries.more}
+            loading={entries.loading}
+            onClick={entries.loadMore}
+            testId="more-entries"
+          />
         </Card>
       </div>
 
       {userId && (
         <Card title="Tutors" testId="tutors-card" className="mt-4">
-          <TutorsCard userId={userId} onChange={() => setVersion((v) => v + 1)} />
+          <TutorsCard
+            userId={userId}
+            onChange={() => {
+              setTutorsVersion((v) => v + 1);
+              shared.reload();
+            }}
+          />
         </Card>
       )}
 
-      {userId && (studentResults.length > 0 || shared.length > 0) && (
+      {userId && (studentResults.items?.length > 0 || shared.items?.length > 0) && (
         <>
           <h2 className="mt-10 flex items-center gap-2 text-xl font-semibold text-stone-900">
             <Target size={20} /> Your students
           </h2>
           <div className="mt-4 grid gap-4 md:grid-cols-2">
             <Card title="Their quiz scores" testId="student-results">
-              {studentResults.length === 0 ? (
+              {studentResults.items.length === 0 ? (
                 <p className="text-sm text-stone-500">No results on your quizzes yet.</p>
               ) : (
                 <ul className="grid gap-2">
-                  {studentResults.slice(0, 15).map((r, i) => (
-                    <li key={i}>
+                  {studentResults.items.map((r) => (
+                    <li key={r.id}>
                       <Link
                         href={`/q/${r.quizId}/results`}
                         className="-mx-2 flex items-center gap-3 rounded-lg px-2 py-1 text-sm hover:bg-stone-50"
@@ -452,13 +487,20 @@ export default function Dashboard() {
                   ))}
                 </ul>
               )}
+              <LoadMore
+                shown={studentResults.items.length}
+                more={studentResults.more}
+                loading={studentResults.loading}
+                onClick={studentResults.loadMore}
+                testId="more-student-results"
+              />
             </Card>
             <Card title="Journal entries shared with you" testId="shared-journal">
-              {shared.length === 0 ? (
+              {shared.items.length === 0 ? (
                 <p className="text-sm text-stone-500">Nothing shared yet.</p>
               ) : (
                 <ul className="grid gap-2">
-                  {shared.slice(0, 8).map((e) => (
+                  {shared.items.map((e) => (
                     <Entry
                       key={e.id}
                       e={e}
@@ -467,6 +509,13 @@ export default function Dashboard() {
                   ))}
                 </ul>
               )}
+              <LoadMore
+                shown={shared.items.length}
+                more={shared.more}
+                loading={shared.loading}
+                onClick={shared.loadMore}
+                testId="more-shared"
+              />
             </Card>
           </div>
         </>

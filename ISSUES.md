@@ -375,6 +375,27 @@ tour; new users land on an empty board or list with no guidance.
 **Done when:** a user with 200 boards and 200 journal entries can reach all of them, and the
 first page loads as fast as it does with 5.
 
+**Status (8 December 2026, local, not deployed):** done; no migration needed.
+
+- My boards, Flashcards and Quizzes: the account's list is loaded 20 at a time with
+  `.range()` and a total ("Showing 20 of 134"), then "Load more". Rooms opened only in this
+  browser are a separate part, also 20 at a time; which of them are already in the account is
+  now asked of the database, not worked out from the rows loaded so far.
+- A search box (by title) appears once there are more than 20; the account is searched in the
+  database (`ilike`), this browser's list in the browser.
+- Progress: quiz scores, journal entries, students' scores and entries shared with you show
+  10 at a time with "Load more" (10, not 20, to keep the cards short). Nothing is cut off any
+  more. Changing who can read an entry updates it in place, without reloading the list.
+- Deck editor: 50 cards at a time, with "Showing 50 of 600" and "Load more".
+- Shared pieces: [paging.js](apps/web/lib/paging.js) (`usePaged`),
+  [useRoomList.js](apps/web/lib/useRoomList.js), [LoadMore.js](apps/web/components/LoadMore.js),
+  [ListSearch.js](apps/web/components/ListSearch.js).
+- Limit left: the account list still asks for the ids of every room the person has joined
+  first (`room_members`), so someone who joined thousands of boards sends a long query. A
+  database view or function would fix that if it ever matters.
+- Tests: `e2e/pagination.spec.js` (guests' lists of decks, boards, journal and scores, and a
+  60-card deck). Paging the account's lists needs a real account, so it was not run.
+
 ---
 
 ## Suggested order

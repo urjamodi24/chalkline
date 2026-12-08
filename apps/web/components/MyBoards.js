@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Plus, Trash2, LogOut, LayoutDashboard, LayoutTemplate, X } from 'lucide-react';
@@ -8,7 +8,11 @@ import { randomId } from '@chalkline/shared';
 import { useAuth } from '@/lib/auth';
 import { useMyItems } from '@/lib/localStore';
 import PageLoader from './Loader';
-import { createRoom, deleteRoom, leaveRoom, listMyRooms, updateRoom } from '@/lib/rooms';
+import { createRoom, deleteRoom, leaveRoom, updateRoom } from '@/lib/rooms';
+import { useRoomList } from '@/lib/useRoomList';
+import { PAGE_SIZE } from '@/lib/paging';
+import LoadMore from './LoadMore';
+import ListSearch from './ListSearch';
 
 /** Who can open a board: 'edit' and 'view' are open to anyone with the link. */
 const sharingOf = (room) =>
@@ -117,28 +121,11 @@ export default function MyBoards() {
   const userId = status === 'signedIn' ? user.id : null;
   const router = useRouter();
   const { items: localItems, forget } = useMyItems('boards');
-  const [rooms, setRooms] = useState(null);
   const [error, setError] = useState('');
-
-  const load = useCallback(async () => {
-    if (!userId) return;
-    const { data, error: err } = await listMyRooms('board', userId);
-    if (err) setError(err.message);
-    else setRooms(data);
-  }, [userId]);
-
-  useEffect(() => {
-    // Loading from the database is the external system this effect syncs with.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    load();
-  }, [load]);
-
-  // Boards in this browser that are not already in the account list.
-  const localOnly = useMemo(() => {
-    if (!localItems) return localItems;
-    const saved = new Set((userId ? rooms || [] : []).map((r) => r.id));
-    return localItems.filter((d) => !saved.has(d.id));
-  }, [localItems, rooms, userId]);
+  const [search, setSearch] = useState('');
+  // The account's boards 20 at a time, then boards only opened in this browser.
+  const { account, local } = useRoomList('board', userId, search, localItems);
+  const localOnly = local.items;
 
   const newBoard = async () => {
     const id = randomId(10);
@@ -149,16 +136,26 @@ export default function MyBoards() {
     router.push(`/b/${id}`);
   };
 
-  const change = async (promise) => {
+  /** Applies a change; on success updates the row in place (null fields: remove the row). */
+  const change = async (id, promise, fields) => {
     const { error: err } = await promise;
-    if (err) setError(err.message);
-    load();
+    if (err) {
+      setError(err.message);
+      account.reload();
+      return;
+    }
+    account.setItems((list) =>
+      fields
+        ? list.map((r) => (r.id === id ? { ...r, ...fields } : r))
+        : list.filter((r) => r.id !== id),
+    );
   };
 
   const loading =
-    status === 'loading' || localOnly === undefined || (userId !== null && rooms === null);
-  const accountRooms = userId ? rooms || [] : [];
+    status === 'loading' || localOnly === undefined || (userId !== null && account.items === null);
+  const accountRooms = account.items || [];
   const empty = !loading && accountRooms.length === 0 && localOnly.length === 0;
+  const total = (account.total ?? 0) + local.total;
 
   return (
     <main className="mx-auto w-full max-w-4xl px-4 pb-16 sm:px-6">
@@ -205,8 +202,22 @@ export default function MyBoards() {
         </p>
       )}
 
+      {(search !== '' || total > PAGE_SIZE) && (
+        <ListSearch onSearch={setSearch} label="Search your boards" />
+      )}
+
+      {account.error && (
+        <p className="mt-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+          Your saved boards could not be loaded: {account.error}
+        </p>
+      )}
+
       {loading ? (
         <PageLoader label="Loading your boards…" className="min-h-[40vh]" />
+      ) : empty && search ? (
+        <p className="mt-8 text-stone-500" data-testid="no-matches">
+          No boards called “{search}”.
+        </p>
       ) : empty ? (
         <div className="mt-10 rounded-2xl border border-dashed border-stone-300 p-10 text-center text-stone-500">
           No boards yet. Start one, or open a board link someone shared with you.{' '}
@@ -218,33 +229,59 @@ export default function MyBoards() {
           </Link>
         </div>
       ) : (
-        <ul className="mt-8 grid gap-3" data-testid="board-list">
-          {accountRooms.map((r) => {
-            const mine = r.owner_id === userId;
-            return (
-              <BoardRow
-                key={r.id}
-                room={r}
-                mine={mine}
-                onRename={(title) => change(updateRoom(r.id, { title }))}
-                onSharing={(fields) => change(updateRoom(r.id, fields))}
-                onRemove={() => {
-                  if (!mine) {
-                    forget(r.id);
-                    return change(leaveRoom(r.id, userId));
-                  }
-                  if (window.confirm('Delete this board and its replay for everyone?')) {
-                    forget(r.id);
-                    change(deleteRoom(r.id));
-                  }
-                }}
+        <div className="mt-8 grid gap-6" data-testid="board-list">
+          {accountRooms.length > 0 && (
+            <div>
+              <ul className="grid gap-3">
+                {accountRooms.map((r) => {
+                  const mine = r.owner_id === userId;
+                  return (
+                    <BoardRow
+                      key={r.id}
+                      room={r}
+                      mine={mine}
+                      onRename={(title) => change(r.id, updateRoom(r.id, { title }), { title })}
+                      onSharing={(fields) => change(r.id, updateRoom(r.id, fields), fields)}
+                      onRemove={() => {
+                        if (!mine) {
+                          forget(r.id);
+                          return change(r.id, leaveRoom(r.id, userId), null);
+                        }
+                        if (window.confirm('Delete this board and its replay for everyone?')) {
+                          forget(r.id);
+                          change(r.id, deleteRoom(r.id), null);
+                        }
+                      }}
+                    />
+                  );
+                })}
+              </ul>
+              <LoadMore
+                shown={accountRooms.length}
+                total={account.total > PAGE_SIZE ? account.total : null}
+                more={account.more}
+                loading={account.loading}
+                onClick={account.loadMore}
               />
-            );
-          })}
-          {localOnly.map((d) => (
-            <LocalBoardRow key={d.id} item={d} onRemove={() => forget(d.id)} />
-          ))}
-        </ul>
+            </div>
+          )}
+          {localOnly.length > 0 && (
+            <div>
+              <ul className="grid gap-3">
+                {localOnly.map((d) => (
+                  <LocalBoardRow key={d.id} item={d} onRemove={() => forget(d.id)} />
+                ))}
+              </ul>
+              <LoadMore
+                shown={localOnly.length}
+                total={local.total > PAGE_SIZE ? local.total : null}
+                more={local.more}
+                onClick={local.loadMore}
+                testId="load-more-local"
+              />
+            </div>
+          )}
+        </div>
       )}
     </main>
   );
