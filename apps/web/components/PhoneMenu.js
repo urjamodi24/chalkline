@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Menu, X } from 'lucide-react';
+import NewSharedBadge from './NewSharedBadge';
 
 /** The app's sections in a drop-down menu, shown on phones only. */
 export default function PhoneMenu({ links }) {
@@ -31,9 +32,10 @@ export default function PhoneMenu({ links }) {
         aria-label="Menu"
         aria-expanded={open}
         data-testid="app-menu"
-        className="grid h-10 w-10 place-items-center rounded-control text-ink-soft hover:bg-stone-100"
+        className="relative grid h-10 w-10 place-items-center rounded-control text-ink-soft hover:bg-stone-100"
       >
         {open ? <X size={20} /> : <Menu size={20} />}
+        {!open && <NewSharedBadge dot />}
       </button>
       {open && (
         <nav
@@ -53,6 +55,7 @@ export default function PhoneMenu({ links }) {
                 }`}
               >
                 {l.label}
+                {l.href === '/dashboard' && <NewSharedBadge />}
               </Link>
             );
           })}

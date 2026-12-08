@@ -1,9 +1,13 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import { NotebookPen } from 'lucide-react';
 import { addEntry } from '@/lib/journal';
 import { useAuth } from '@/lib/auth';
+import { useShareTargets } from '@/lib/tutors';
+import ShareChoice, { PRIVATE, sharedText } from './ShareChoice';
 
 const FIELDS = [
   ['learned', 'What I learned'],
@@ -11,20 +15,36 @@ const FIELDS = [
   ['next', 'What I will do next'],
 ];
 
-/** A short reflection after a study session. Private unless the student shares it. */
-export default function JournalForm({ roomId, onSaved }) {
+/** The last person this browser shared an entry with, offered first next time. */
+const LAST_SHARE = 'chalkline:journal-share';
+
+/**
+ * A short reflection, after a study session or a quiz, or from the Progress page.
+ * Private unless the student picks someone to share it with: one of their tutors, or the
+ * person who made the deck or quiz it is about.
+ * @param {{ roomId?: string | null, about?: string, onSaved?: () => void }} props
+ */
+export default function JournalForm({ roomId = null, about = 'session', onSaved }) {
   const { status, user } = useAuth();
+  const pathname = usePathname();
   const signedIn = status === 'signedIn';
+  const { ready, targets, tutorsAvailable } = useShareTargets(signedIn ? user.id : null, roomId);
   const [entry, setEntry] = useState({ learned: '', hard: '', next: '', confidence: 3 });
-  const [shared, setShared] = useState(false);
+  const [picked, setPicked] = useState(null); // null: the remembered choice, if still possible
   const [state, setState] = useState('editing'); // editing | saving | saved
   const [error, setError] = useState('');
+
+  const remembered =
+    typeof window !== 'undefined' ? localStorage.getItem(LAST_SHARE) || PRIVATE : PRIVATE;
+  const choice = picked ?? (targets.some((t) => t.key === remembered) ? remembered : PRIVATE);
+  const target = targets.find((t) => t.key === choice) || null;
+  const [savedWith, setSavedWith] = useState(null);
 
   const save = async (e) => {
     e.preventDefault();
     setState('saving');
     const err = await addEntry(
-      { ...entry, roomId, shared: signedIn && shared },
+      { ...entry, roomId, shared: Boolean(target), sharedWith: target?.sharedWith ?? null },
       signedIn ? user.id : null,
     );
     if (err) {
@@ -32,6 +52,8 @@ export default function JournalForm({ roomId, onSaved }) {
       setState('editing');
       return;
     }
+    if (signedIn) localStorage.setItem(LAST_SHARE, choice);
+    setSavedWith(target);
     setState('saved');
     onSaved?.();
   };
@@ -42,8 +64,38 @@ export default function JournalForm({ roomId, onSaved }) {
         className="rounded-2xl bg-emerald-50 p-4 text-sm text-emerald-800"
         data-testid="journal-saved"
       >
-        Saved to your journal{shared && signedIn ? ' and shared with the deck owner' : ''}.
+        Saved to your journal.{' '}
+        {savedWith
+          ? `${savedWith.name} can read it now.`
+          : signedIn
+            ? 'Only you can see it.'
+            : 'It is kept in this browser.'}
       </p>
+    );
+  }
+
+  let shareNote = null;
+  if (!signedIn) {
+    shareNote = (
+      <span className="text-xs text-stone-500">
+        Private to this browser.{' '}
+        <Link
+          href={`/login?next=${encodeURIComponent(pathname)}`}
+          className="font-medium text-indigo-600 hover:underline"
+        >
+          Sign in
+        </Link>{' '}
+        to share it with your tutor.
+      </span>
+    );
+  } else if (ready && targets.length === 0) {
+    shareNote = (
+      <span className="text-xs text-stone-500" data-testid="journal-no-tutor">
+        Only you will see this.{' '}
+        {tutorsAvailable
+          ? 'To share entries, ask your tutor for their Chalkline invite link and open it.'
+          : 'Sharing with a tutor is not switched on yet.'}
+      </span>
     );
   }
 
@@ -55,6 +107,7 @@ export default function JournalForm({ roomId, onSaved }) {
     >
       <p className="mb-3 flex items-center gap-2 font-semibold text-stone-900">
         <NotebookPen size={18} /> Journal
+        <span className="text-sm font-normal text-stone-500">How did this {about} go?</span>
       </p>
       {FIELDS.map(([key, label]) => (
         <label key={key} className="mb-3 block text-sm font-medium text-stone-600">
@@ -89,30 +142,36 @@ export default function JournalForm({ roomId, onSaved }) {
         ))}
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        {signedIn ? (
-          <label className="flex items-center gap-2 text-sm text-stone-600">
-            <input
-              type="checkbox"
-              checked={shared}
-              onChange={(e) => setShared(e.target.checked)}
-              data-testid="journal-share"
-              className="accent-indigo-600"
+        {shareNote ?? (
+          <div className="grid gap-1 text-sm text-stone-600">
+            <label htmlFor="journal-share">Who can read it?</label>
+            <ShareChoice
+              id="journal-share"
+              testId="journal-share"
+              value={choice}
+              onChange={setPicked}
+              targets={targets}
             />
-            Share with the deck owner (your tutor)
-          </label>
-        ) : (
-          <span className="text-xs text-stone-500">Private to this browser. Sign in to share.</span>
+            <span className="text-xs text-stone-500" data-testid="journal-share-note">
+              {sharedText(target)}
+              {target ? '.' : ' entry.'}
+            </span>
+          </div>
         )}
         <button
           type="submit"
-          disabled={state === 'saving' || !Object.values(entry).some((v) => String(v).trim())}
+          disabled={state === 'saving' || !FIELDS.some(([key]) => entry[key].trim())}
           data-testid="journal-save"
           className="rounded-xl bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-700 disabled:opacity-40"
         >
-          {state === 'saving' ? 'Saving…' : 'Save entry'}
+          {state === 'saving' ? 'Saving…' : target ? `Save and share` : 'Save entry'}
         </button>
       </div>
-      {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
+      {error && (
+        <p role="alert" className="mt-3 text-sm text-red-600">
+          {error}
+        </p>
+      )}
     </form>
   );
 }

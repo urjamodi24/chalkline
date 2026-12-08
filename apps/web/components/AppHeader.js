@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { LogoMark } from './TopBar';
 import AccountButton from './AccountButton';
 import PhoneMenu from './PhoneMenu';
+import NewSharedBadge from './NewSharedBadge';
 
 const LINKS = [
   { href: '/boards', label: 'Boards' },
@@ -33,6 +34,7 @@ export default function AppHeader() {
           {LINKS.map((l) => (
             <Link key={l.href} href={l.href} className={linkClass}>
               {l.label}
+              {l.href === '/dashboard' && <NewSharedBadge />}
             </Link>
           ))}
         </nav>

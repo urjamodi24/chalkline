@@ -7,6 +7,7 @@ import { useIdentity } from '@/lib/identity';
 import { useAuth } from '@/lib/auth';
 import { saveResult } from '@/lib/results';
 import NamePrompt from '../NamePrompt';
+import JournalForm from '../JournalForm';
 import { ChalkLoader, useBusy } from '../Loader';
 import QuestionInput, { isAnswered } from './QuestionInput';
 import Picture from '../Picture';
@@ -144,6 +145,9 @@ export default function StudentLive({ quizId }) {
                   <p className="text-4xl font-semibold text-stone-900">
                     {state.myScore} / {state.total}
                   </p>
+                  <div className="mx-auto mt-8 max-w-lg">
+                    <JournalForm roomId={quizId} about="quiz" />
+                  </div>
                 </>
               )}
             </div>

@@ -66,6 +66,13 @@ test('homework quiz is marked by the server', async ({ page }) => {
   } else {
     await expect(qs.nth(1)).toContainText('Right answer: True');
   }
+
+  // A journal entry can be written straight after the quiz.
+  const journal = page.getByTestId('journal-form');
+  await expect(journal).toContainText('How did this quiz go?');
+  await journal.getByTestId('journal-hard').fill('True or false questions');
+  await journal.getByTestId('journal-save').click();
+  await expect(page.getByTestId('journal-saved')).toContainText('kept in this browser');
 });
 
 test('handing in with unanswered questions asks first', async ({ page }) => {

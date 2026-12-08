@@ -4,9 +4,10 @@ import { supabase } from './supabase';
 import { readJson, scopedKey, writeJson } from './localStore';
 
 /**
- * Study journal entries. Private by default. A signed-in student can share an entry,
- * and then the owner of the deck, board or quiz it is about (the tutor) can read it;
- * row level security enforces that. Guests keep entries in this browser only.
+ * Study journal entries. Private by default. A signed-in student can share an entry with
+ * - one of their tutors (shared_with = the tutor's id, migration 0008; see tutors.js), or
+ * - the owner of the deck, board or quiz it is about (shared_with = null, migration 0003).
+ * Row level security enforces both. Guests keep entries in this browser only.
  */
 
 /** Guests' entries, kept in this browser until they sign in (then moved to the account). */
@@ -21,25 +22,29 @@ const fromRow = (r) => ({
   next: r.next_steps,
   confidence: r.confidence,
   shared: r.shared,
+  sharedWith: r.shared_with ?? null,
   createdAt: Date.parse(r.created_at),
   userId: r.user_id,
 });
 
 /**
- * @param {{ roomId: string | null, learned: string, hard: string, next: string, confidence: number, shared: boolean }} entry
+ * @param {{ roomId: string | null, learned: string, hard: string, next: string, confidence: number, shared: boolean, sharedWith?: string | null }} entry
  * @param {string | null} userId
  */
 export async function addEntry(entry, userId) {
   if (userId && supabase) {
-    const { error } = await supabase.from('journal_entries').insert({
+    const row = {
       room_id: entry.roomId,
       learned: entry.learned,
       hard: entry.hard,
       next_steps: entry.next,
       confidence: entry.confidence,
       shared: entry.shared,
-    });
-    return error?.message ?? null;
+    };
+    // Only sent when set, so sharing with the room's owner works before migration 0008.
+    if (entry.shared && entry.sharedWith) row.shared_with = entry.sharedWith;
+    const { error } = await supabase.from('journal_entries').insert(row);
+    return error ? 'Your entry could not be saved. Try again in a moment.' : null;
   }
   const list = readLocal();
   list.unshift({ ...entry, shared: false, id: crypto.randomUUID(), createdAt: Date.now() });
@@ -77,8 +82,16 @@ export async function listSharedWithMe(userId) {
   return entries.map((e) => ({ ...e, author: names[e.userId] || 'A student' }));
 }
 
-export async function setShared(id, shared) {
-  const { error } = await supabase.from('journal_entries').update({ shared }).eq('id', id);
+/**
+ * Changes who can read an entry: nobody else (shared false), a tutor (sharedWith = their id),
+ * or the room's owner (sharedWith null).
+ */
+export async function setSharing(id, { shared, sharedWith = null }) {
+  const update = (fields) => supabase.from('journal_entries').update(fields).eq('id', id);
+  let { error } = await update({ shared, shared_with: shared ? sharedWith : null });
+  // Before migration 0008 there is no shared_with column: only owner sharing exists.
+  if (error && !sharedWith && /shared_with/.test(error.message))
+    ({ error } = await update({ shared }));
   return error?.message ?? null;
 }
 

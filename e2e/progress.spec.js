@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { syncStatus } from './helpers.js';
 
 test('studying counts toward the streak and daily goal, and a journal entry is saved', async ({
   page,
@@ -39,4 +40,26 @@ test('studying counts toward the streak and daily goal, and a journal entry is s
   await expect(page.getByTestId('streak')).toHaveText('1 day');
   await expect(page.getByTestId('goal-today')).toContainText('2 of 20 cards');
   await expect(page.getByTestId('journal-entry')).toContainText('Counting to two');
+});
+
+test('a journal entry can be written from the Progress page', async ({ page }) => {
+  await page.goto('/dashboard');
+  await page.getByTestId('journal-write').click();
+  const form = page.getByTestId('journal-form');
+  await expect(form).toContainText('How did this day go?');
+  // Guests are told why they cannot share, and how to.
+  await expect(form).toContainText('Sign in');
+  await form.getByTestId('journal-learned').fill('Wrote my first entry from Progress');
+  await form.getByTestId('journal-save').click();
+  await expect(page.getByTestId('journal-saved')).toBeVisible();
+  await expect(page.getByTestId('journal-entry').first()).toContainText(
+    'Wrote my first entry from Progress',
+  );
+});
+
+test('a tutor invite link that does not exist says so', async ({ page }) => {
+  const { accounts } = await syncStatus();
+  test.skip(!accounts, 'needs Supabase');
+  await page.goto('/join/doesnotexist123');
+  await expect(page.getByTestId('join-invalid')).toBeVisible();
 });

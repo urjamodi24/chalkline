@@ -200,4 +200,72 @@ test.describe('accounts', () => {
     const results = await tutor.from('quiz_results').select('score').eq('quiz_id', quizId);
     expect(results.data.map((r) => Number(r.score))).toEqual([3]);
   });
+
+  test('a student joins a tutor by invite link and shares entries with them (0008)', async ({
+    browser,
+  }) => {
+    const tutorSession = await makeUser('tutor2');
+    const studentSession = await makeUser('student2');
+    const strangerSession = await makeUser('stranger');
+    const tutor = asUser(tutorSession);
+    const student = asUser(studentSession);
+    const stranger = asUser(strangerSession);
+    const tutorId = tutorSession.user.id;
+    const studentId = studentSession.user.id;
+    const code = `e2e${Date.now().toString(36)}abc`;
+
+    const invite = await tutor.from('tutor_invites').insert({ code });
+    test.skip(Boolean(invite.error), 'migration 0008 has not been run');
+    await tutor.from('profiles').update({ display_name: 'Ms Tutor' }).eq('id', tutorId);
+
+    // Nobody can make themselves someone's student without the link.
+    const forced = await student
+      .from('tutor_students')
+      .insert({ tutor_id: tutorId, student_id: studentId });
+    expect(forced.error).not.toBeNull();
+    // Sharing with someone who is not your tutor is refused.
+    const early = await student
+      .from('journal_entries')
+      .insert({ learned: 'too early', confidence: 3, shared: true, shared_with: tutorId });
+    expect(early.error).not.toBeNull();
+
+    // The student opens the link in the browser and accepts.
+    const page = await (await browser.newContext()).newPage();
+    await page.goto('/');
+    await page.evaluate(
+      ([key, session]) => localStorage.setItem(key, JSON.stringify(session)),
+      [`sb-${new URL(env.SUPABASE_URL).hostname.split('.')[0]}-auth-token`, studentSession],
+    );
+    await page.goto(`/join/${code}`);
+    await expect(page.getByTestId('join-tutor-name')).toHaveText('Ms Tutor');
+    await page.getByTestId('join-accept').click();
+    await expect(page.getByTestId('join-done')).toContainText('Ms Tutor');
+
+    // Now an entry written on Progress can be shared with the tutor in two taps.
+    await page.goto('/dashboard');
+    await expect(page.getByTestId('my-tutor')).toContainText('Ms Tutor');
+    await page.getByTestId('journal-write').click();
+    await page.getByTestId('journal-learned').fill('Shared from Progress');
+    await page.getByTestId('journal-share').selectOption({ label: 'Ms Tutor (your tutor)' });
+    await expect(page.getByTestId('journal-share-note')).toContainText('Shared with Ms Tutor');
+    await page.getByTestId('journal-save').click();
+    await expect(page.getByTestId('journal-saved')).toContainText('Ms Tutor can read it now');
+
+    // The tutor sees it, and only the tutor.
+    const seen = await tutor.from('journal_entries').select('learned');
+    expect(seen.data.map((e) => e.learned)).toEqual(['Shared from Progress']);
+    expect((await stranger.from('journal_entries').select('learned')).data).toEqual([]);
+    const { count } = await tutor
+      .from('journal_entries')
+      .select('id', { count: 'exact', head: true })
+      .eq('shared', true)
+      .neq('user_id', tutorId);
+    expect(count).toBe(1);
+
+    // The student ends the link: the tutor stops seeing their entries.
+    expect(
+      (await student.from('tutor_students').delete().eq('tutor_id', tutorId)).error,
+    ).toBeNull();
+    expect((await tutor.from('journal_entries').select('learned')).data).toEqual([]);
+  });
 });

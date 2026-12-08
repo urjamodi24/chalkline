@@ -12,6 +12,7 @@ import PrivateNotice from '../PrivateNotice';
 import PageLoader from '../Loader';
 import QuestionInput, { isAnswered } from './QuestionInput';
 import Picture from '../Picture';
+import JournalForm from '../JournalForm';
 import ThemeScope from '../theme/ThemeScope';
 
 function DueBadge({ dueAt, at }) {
@@ -269,6 +270,12 @@ export default function TakeQuiz({ quizId }) {
                   ? 'Hand in'
                   : 'Check my answers'}
             </button>
+          </div>
+        )}
+
+        {result && (
+          <div className="mt-8">
+            <JournalForm roomId={quizId} about="quiz" />
           </div>
         )}
       </main>

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Flame, LayoutTemplate, Lock, Share2, Target, Trophy } from 'lucide-react';
+import { Flame, LayoutTemplate, NotebookPen, Target, Trophy } from 'lucide-react';
 import {
   currentStreak,
   goalProgress,
@@ -10,12 +10,16 @@ import {
   localDay,
   longestStreak,
 } from '@chalkline/shared';
-import { useAuth } from '@/lib/auth';
+import { updateProfile, useAuth } from '@/lib/auth';
 import { useActivity, useGoal } from '@/lib/activity';
 import { useNow } from '@/lib/useNow';
 import { listMyResults } from '@/lib/results';
 import PageLoader from './Loader';
-import { listMyEntries, listSharedWithMe, listStudentResults, setShared } from '@/lib/journal';
+import { listMyEntries, listSharedWithMe, listStudentResults, setSharing } from '@/lib/journal';
+import { listMyTutors, roomOwners } from '@/lib/tutors';
+import JournalForm from './JournalForm';
+import TutorsCard from './TutorsCard';
+import ShareChoice, { PRIVATE } from './ShareChoice';
 
 function Card({ title, children, className = '', testId }) {
   return (
@@ -96,11 +100,20 @@ function Confidence({ n }) {
   );
 }
 
-function Entry({ e, onToggleShare }) {
+function Entry({ e, share, isNew }) {
   return (
-    <li className="rounded-2xl border border-stone-100 bg-stone-50 p-3" data-testid="journal-entry">
+    <li
+      className={`rounded-2xl border p-3 ${isNew ? 'border-coral/60 bg-coral/5' : 'border-stone-100 bg-stone-50'}`}
+      data-testid="journal-entry"
+      data-new={isNew || undefined}
+    >
       <div className="mb-1 flex items-center justify-between gap-2 text-xs text-stone-500">
         <span>
+          {isNew && (
+            <span className="mr-1.5 rounded-full bg-coral px-1.5 py-0.5 text-[10px] font-semibold uppercase text-ink">
+              New
+            </span>
+          )}
           {e.author ? `${e.author} · ` : ''}
           {new Date(e.createdAt).toLocaleDateString()}
         </span>
@@ -121,16 +134,10 @@ function Entry({ e, onToggleShare }) {
           <strong>Next:</strong> {e.next}
         </p>
       )}
-      {onToggleShare && (
-        <button
-          type="button"
-          onClick={onToggleShare}
-          data-testid="toggle-share"
-          className="mt-2 flex items-center gap-1 text-xs font-medium text-indigo-600 hover:underline"
-        >
-          {e.shared ? <Share2 size={12} /> : <Lock size={12} />}
-          {e.shared ? 'Shared with your tutor · make private' : 'Private · share with your tutor'}
-        </button>
+      {share && (
+        <div className="mt-2 text-xs" data-testid="entry-share">
+          <ShareChoice compact {...share} testId="entry-share-choice" />
+        </div>
       )}
     </li>
   );
@@ -138,7 +145,7 @@ function Entry({ e, onToggleShare }) {
 
 /** Streak, daily goal, the week at a glance, quiz scores and the journal. */
 export default function Dashboard() {
-  const { status, user } = useAuth();
+  const { status, user, profile } = useAuth();
   const userId = status === 'signedIn' ? user.id : null;
   const { activity, timeZone } = useActivity();
   const [goal, setGoal] = useGoal();
@@ -148,6 +155,11 @@ export default function Dashboard() {
   const [shared, setSharedEntries] = useState([]);
   const [studentResults, setStudentResults] = useState([]);
   const [version, setVersion] = useState(0);
+  const [tutors, setTutors] = useState([]);
+  const [owners, setOwners] = useState({});
+  const [writing, setWriting] = useState(false);
+  // When this tutor last looked at shared entries, before this visit: newer ones are marked New.
+  const [seenBefore, setSeenBefore] = useState(undefined);
 
   useEffect(() => {
     if (status === 'loading') return;
@@ -157,17 +169,70 @@ export default function Dashboard() {
       listMyEntries(userId),
       listSharedWithMe(userId),
       listStudentResults(userId),
-    ]).then(([r, e, s, sr]) => {
+      listMyTutors(userId),
+    ]).then(async ([r, e, s, sr, t]) => {
+      const o = userId ? await roomOwners(e.map((x) => x.roomId)) : {};
       if (cancelled) return;
       setResults(r);
       setEntries(e);
       setSharedEntries(s);
       setStudentResults(sr);
+      setTutors(t.list);
+      setOwners(o);
     });
     return () => {
       cancelled = true;
     };
   }, [status, userId, version]);
+
+  // Opening Progress clears the tutor's "new entries" count (migration 0008 adds the column).
+  const canMarkSeen = Boolean(userId && profile && 'journal_seen_at' in profile);
+  useEffect(() => {
+    if (!canMarkSeen || seenBefore !== undefined) return;
+    const before = profile.journal_seen_at ? Date.parse(profile.journal_seen_at) : 0;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- remembered once per visit
+    setSeenBefore(before);
+    updateProfile({ journal_seen_at: new Date().toISOString() });
+  }, [canMarkSeen, seenBefore, profile]);
+
+  /** Who one of my entries can be shared with, and who it is shared with now. */
+  const shareFor = (e) => {
+    const targets = tutors.map((t) => ({
+      key: `tutor:${t.id}`,
+      name: t.name,
+      sharedWith: t.id,
+      why: 'tutor',
+    }));
+    const owner = owners[e.roomId];
+    if (owner && owner.id !== userId && !tutors.some((t) => t.id === owner.id)) {
+      targets.push({ key: 'owner', name: owner.name, sharedWith: null, why: 'owner' });
+    }
+    let value = PRIVATE;
+    if (e.shared && e.sharedWith) value = `tutor:${e.sharedWith}`;
+    else if (e.shared && owner && tutors.some((t) => t.id === owner.id)) {
+      value = `tutor:${owner.id}`;
+    } else if (e.shared) value = 'owner';
+    // Shared with someone who is no longer an option (no longer a tutor, or a room this
+    // account cannot see any more): keep showing it, so the student can make it private.
+    if (value !== PRIVATE && !targets.some((t) => t.key === value)) {
+      targets.push({
+        key: value,
+        name: e.sharedWith ? 'a former tutor' : 'whoever made it',
+        sharedWith: e.sharedWith,
+        why: e.sharedWith ? 'former' : 'owner',
+      });
+    }
+    if (targets.length === 0) return null;
+    return {
+      value,
+      targets,
+      onChange: async (key) => {
+        const target = targets.find((t) => t.key === key);
+        await setSharing(e.id, { shared: Boolean(target), sharedWith: target?.sharedWith ?? null });
+        setVersion((v) => v + 1);
+      },
+    };
+  };
 
   const today = now ? localDay(now, timeZone) : null;
   const studied = useMemo(
@@ -315,33 +380,48 @@ export default function Dashboard() {
         </Card>
 
         <Card title="Journal" testId="journal-card">
+          {writing ? (
+            <div className="mb-3">
+              <JournalForm
+                about="day"
+                onSaved={() => {
+                  setVersion((v) => v + 1);
+                  setTimeout(() => setWriting(false), 2500);
+                }}
+              />
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setWriting(true)}
+              data-testid="journal-write"
+              className="mb-3 flex items-center gap-2 rounded-xl border border-stone-300 bg-white px-3 py-1.5 text-sm font-medium text-stone-700 hover:bg-stone-50"
+            >
+              <NotebookPen size={15} /> Write an entry
+            </button>
+          )}
           {entries === null ? (
             <PageLoader label="Loading…" className="py-6" />
           ) : entries.length === 0 ? (
             <p className="text-sm text-stone-500">
-              After a study session, write a few lines about how it went. Entries are private unless
-              you share them.
+              Write a few lines about how your studying is going: after a study session, after a
+              quiz, or here. Entries are private unless you share them.
             </p>
           ) : (
             <ul className="grid gap-2">
               {entries.slice(0, 8).map((e) => (
-                <Entry
-                  key={e.id}
-                  e={e}
-                  onToggleShare={
-                    userId && e.roomId
-                      ? async () => {
-                          await setShared(e.id, !e.shared);
-                          setVersion((v) => v + 1);
-                        }
-                      : null
-                  }
-                />
+                <Entry key={e.id} e={e} share={userId ? shareFor(e) : null} />
               ))}
             </ul>
           )}
         </Card>
       </div>
+
+      {userId && (
+        <Card title="Tutors" testId="tutors-card" className="mt-4">
+          <TutorsCard userId={userId} onChange={() => setVersion((v) => v + 1)} />
+        </Card>
+      )}
 
       {userId && (studentResults.length > 0 || shared.length > 0) && (
         <>
@@ -379,7 +459,11 @@ export default function Dashboard() {
               ) : (
                 <ul className="grid gap-2">
                   {shared.slice(0, 8).map((e) => (
-                    <Entry key={e.id} e={e} />
+                    <Entry
+                      key={e.id}
+                      e={e}
+                      isNew={seenBefore !== undefined && e.createdAt > seenBefore}
+                    />
                   ))}
                 </ul>
               )}
