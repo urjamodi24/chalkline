@@ -40,6 +40,7 @@ import PrivateNotice from './PrivateNotice';
 import HelpButton from './HelpButton';
 import { BoardSkeleton, EmptyBoardHint } from './BoardChrome';
 import { useSavedRoom } from '@/lib/useSavedRoom';
+import { claimRoomStatus } from '@/lib/syncApi';
 import { useMyItems } from '@/lib/localStore';
 import { SLOW_MESSAGE, useSlow } from '@/lib/useSlow';
 import { useFirstTour } from '@/lib/tour';
@@ -106,7 +107,7 @@ export default function Board({ roomId }) {
       status !== 'denied' &&
       status !== 'invalid',
   );
-  const { saved, save } = useSavedRoom('board', roomId);
+  const { saved, save, refresh: refreshSaved } = useSavedRoom('board', roomId);
   const [saveError, setSaveError] = useState(null);
   const saveBoard = async () => {
     setSaveError(null);
@@ -123,12 +124,19 @@ export default function Board({ roomId }) {
 
   // Signed in and not saved yet: save it to the account without asking. The server only
   // allows this for the browser that started the board; otherwise the Save button stays.
+  // A refusal (started in another browser, or saved by someone else) is expected and stays
+  // quiet. Any other failure, such as a "New board" that could not be saved and still can't,
+  // is shown.
   const triedAutoSave = useRef(false);
   useEffect(() => {
     if (saved !== false || !isLive || readOnly || triedAutoSave.current) return;
     triedAutoSave.current = true;
-    save();
-  }, [saved, isLive, readOnly, save]);
+    claimRoomStatus('board', roomId).then(({ status, error }) => {
+      if (status === 200) refreshSaved();
+      else if (status !== 403 && status !== 409)
+        setSaveError(error || 'the server did not answer.');
+    });
+  }, [saved, isLive, readOnly, roomId, refreshSaved]);
 
   const [tool, setToolState] = useState('pen');
   const [color, setColor] = useState(INK_COLORS[0]);
@@ -1274,10 +1282,22 @@ export default function Board({ roomId }) {
 
       {saveError && (
         <p
-          className="absolute left-1/2 top-20 z-40 -translate-x-1/2 rounded-pill bg-red-50 px-3 py-1.5 text-12 font-medium text-red-700 shadow-card"
+          className="absolute left-1/2 top-20 z-40 flex -translate-x-1/2 items-center gap-2 rounded-pill bg-red-50 py-1.5 pl-3 pr-1.5 text-12 font-medium text-red-700 shadow-card"
           role="alert"
+          data-testid="board-save-error"
         >
-          Could not save this board: {saveError}
+          <span>
+            Could not save this board to your account: {saveError} Use &ldquo;Save to my
+            boards&rdquo; to try again.
+          </span>
+          <button
+            type="button"
+            onClick={() => setSaveError(null)}
+            aria-label="Dismiss"
+            className="grid h-6 w-6 shrink-0 place-items-center rounded-full hover:bg-red-100"
+          >
+            ×
+          </button>
         </p>
       )}
 

@@ -186,8 +186,10 @@ show on every device.
   rate limit is hit. Boards someone else already saved are joined instead. The lists reload
   when it finishes. Anything it misses is still saved when next opened. Not yet tried with a
   real account.
-- Not done: "New board" still logs a save failure to the console only, but the board now
-  retries the save itself when it opens.
+- Done (8 December 2026): if "New board" can't save the board, the board still opens and tries
+  again once connected. If that fails too, the board shows a dismissible message saying why
+  and pointing to "Save to my boards". A refusal (board started in another browser, or saved
+  by someone else) stays quiet as before. Not yet tried with a real account.
 - Still needs checking with a real account (`E2E_SUPABASE=1 npx playwright test
 e2e/accounts.spec.js`, which creates and deletes two test accounts).
 

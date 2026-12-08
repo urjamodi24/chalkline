@@ -24,10 +24,9 @@ export default function NewBoardButton({ label = 'New board', size = 'md', testI
     const id = randomId(10);
     if (status === 'signedIn') {
       setBusy(true);
-      // If saving fails the board still opens, unsaved, and shows "Save to my boards",
-      // which reports the problem when tried again.
-      const { error } = await createRoom('board', id);
-      if (error) console.warn('Could not save the new board', error.message);
+      // If saving fails the board still opens, unsaved. It tries the save again once it is
+      // connected and, if that fails too, says so on the board, next to "Save to my boards".
+      await createRoom('board', id);
     }
     router.push(`/b/${id}`);
   };
